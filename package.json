@@ -1,0 +1,393 @@
+{
+  "name": "idea-git-for-vscode",
+  "displayName": "IDEA Git",
+  "description": "IntelliJ IDEA 2025.3 Git tool window, Commit panel, Diff viewer, Three-pane Merge Editor, File History, and Git Blame for VS Code.",
+  "version": "1.0.0",
+  "publisher": "erywim",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "SCM Providers",
+    "Visualization",
+    "Other"
+  ],
+  "keywords": [
+    "git",
+    "intellij",
+    "idea",
+    "jetbrains",
+    "git-log",
+    "git-graph",
+    "diff",
+    "merge",
+    "blame",
+    "commit"
+  ],
+  "icon": "media/icon.png",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "panel": [
+        {
+          "id": "ideaGitPanel",
+          "title": "Git",
+          "icon": "media/git-panel.svg"
+        }
+      ],
+      "activitybar": [
+        {
+          "id": "ideaGitActivity",
+          "title": "提交 (IDEA Git)",
+          "icon": "media/commit-activity.svg"
+        }
+      ]
+    },
+    "views": {
+      "ideaGitPanel": [
+        {
+          "type": "webview",
+          "id": "ideaGit.gitView",
+          "name": "Git",
+          "icon": "media/git-panel.svg",
+          "contextualTitle": "Git"
+        }
+      ],
+      "ideaGitActivity": [
+        {
+          "type": "webview",
+          "id": "ideaGit.commitView",
+          "name": "提交",
+          "icon": "media/commit-activity.svg",
+          "contextualTitle": "提交"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "ideaGit.openGitLog",
+        "title": "打开 Git 日志",
+        "category": "IDEA Git",
+        "icon": "$(git-branch)"
+      },
+      {
+        "command": "ideaGit.openCommitPanel",
+        "title": "打开提交面板",
+        "category": "IDEA Git",
+        "icon": "$(git-commit)"
+      },
+      {
+        "command": "ideaGit.branchesPopup",
+        "title": "分支弹窗...",
+        "category": "IDEA Git",
+        "icon": "$(git-branch)"
+      },
+      {
+        "command": "ideaGit.fetchAll",
+        "title": "提取所有远程",
+        "category": "IDEA Git",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "ideaGit.pull",
+        "title": "拉取 / 更新项目",
+        "category": "IDEA Git",
+        "icon": "$(repo-pull)"
+      },
+      {
+        "command": "ideaGit.push",
+        "title": "推送...",
+        "category": "IDEA Git",
+        "icon": "$(repo-push)"
+      },
+      {
+        "command": "ideaGit.newBranch",
+        "title": "新建分支...",
+        "category": "IDEA Git",
+        "icon": "$(add)"
+      },
+      {
+        "command": "ideaGit.refresh",
+        "title": "刷新 Git 状态与日志",
+        "category": "IDEA Git",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "ideaGit.showFileHistory",
+        "title": "显示文件历史",
+        "category": "IDEA Git",
+        "icon": "$(history)"
+      },
+      {
+        "command": "ideaGit.showSelectionHistory",
+        "title": "显示所选内容的历史",
+        "category": "IDEA Git",
+        "icon": "$(history)"
+      },
+      {
+        "command": "ideaGit.toggleBlame",
+        "title": "使用 Git Blame 注解",
+        "category": "IDEA Git",
+        "icon": "$(person)"
+      },
+      {
+        "command": "ideaGit.showWorkingDiff",
+        "title": "与 HEAD 比较差异 (IDEA Diff)",
+        "category": "IDEA Git",
+        "icon": "$(diff)"
+      },
+      {
+        "command": "ideaGit.compareWithBranch",
+        "title": "与分支进行比较...",
+        "category": "IDEA Git",
+        "icon": "$(git-compare)"
+      },
+      {
+        "command": "ideaGit.openMergeEditor",
+        "title": "在三栏合并编辑器中解决冲突",
+        "category": "IDEA Git",
+        "icon": "$(git-merge)"
+      },
+      {
+        "command": "ideaGit.manageRemotes",
+        "title": "管理远程仓库...",
+        "category": "IDEA Git",
+        "icon": "$(remote)"
+      },
+      {
+        "command": "ideaGit.applyPatch",
+        "title": "应用补丁...",
+        "category": "IDEA Git",
+        "icon": "$(diff-added)"
+      },
+      {
+        "command": "ideaGit.openOnRemote",
+        "title": "在远程仓库中打开",
+        "category": "IDEA Git",
+        "icon": "$(globe)"
+      },
+      {
+        "command": "ideaGit.showCommitInLog",
+        "title": "在 Git 日志中查看提交",
+        "category": "IDEA Git"
+      },
+      {
+        "command": "ideaGit.openDiffForCommitFile",
+        "title": "查看提交文件差异",
+        "category": "IDEA Git"
+      },
+      {
+        "command": "ideaGit.copyCommitHash",
+        "title": "复制提交哈希",
+        "category": "IDEA Git"
+      }
+    ],
+    "menus": {
+      "explorer/context": [
+        {
+          "submenu": "ideaGit.explorerSubmenu",
+          "group": "7_modification@100"
+        }
+      ],
+      "editor/context": [
+        {
+          "submenu": "ideaGit.editorSubmenu",
+          "group": "navigation@100"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "ideaGit.toggleBlame",
+          "group": "navigation@90"
+        },
+        {
+          "command": "ideaGit.showWorkingDiff",
+          "group": "navigation@91"
+        },
+        {
+          "command": "ideaGit.showFileHistory",
+          "group": "navigation@92"
+        }
+      ],
+      "ideaGit.explorerSubmenu": [
+        {
+          "command": "ideaGit.showFileHistory",
+          "group": "1_history@1"
+        },
+        {
+          "command": "ideaGit.showWorkingDiff",
+          "group": "1_history@2"
+        },
+        {
+          "command": "ideaGit.compareWithBranch",
+          "group": "1_history@3"
+        },
+        {
+          "command": "ideaGit.openOnRemote",
+          "group": "2_remote@1"
+        }
+      ],
+      "ideaGit.editorSubmenu": [
+        {
+          "command": "ideaGit.toggleBlame",
+          "group": "1_inspect@1"
+        },
+        {
+          "command": "ideaGit.showFileHistory",
+          "group": "1_inspect@2"
+        },
+        {
+          "command": "ideaGit.showSelectionHistory",
+          "when": "editorHasSelection",
+          "group": "1_inspect@3"
+        },
+        {
+          "command": "ideaGit.showWorkingDiff",
+          "group": "2_diff@1"
+        },
+        {
+          "command": "ideaGit.compareWithBranch",
+          "group": "2_diff@2"
+        },
+        {
+          "command": "ideaGit.openMergeEditor",
+          "group": "2_diff@3"
+        },
+        {
+          "command": "ideaGit.openOnRemote",
+          "group": "3_remote@1"
+        }
+      ]
+    },
+    "submenus": [
+      {
+        "id": "ideaGit.explorerSubmenu",
+        "label": "IDEA Git",
+        "icon": "$(git-branch)"
+      },
+      {
+        "id": "ideaGit.editorSubmenu",
+        "label": "IDEA Git",
+        "icon": "$(git-branch)"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "ideaGit.openGitLog",
+        "mac": "cmd+9",
+        "key": "alt+9"
+      },
+      {
+        "command": "ideaGit.openCommitPanel",
+        "mac": "cmd+0",
+        "key": "alt+0"
+      },
+      {
+        "command": "ideaGit.branchesPopup",
+        "mac": "ctrl+shift+`",
+        "key": "ctrl+shift+`"
+      },
+      {
+        "command": "ideaGit.pull",
+        "mac": "cmd+alt+t",
+        "key": "ctrl+alt+t"
+      },
+      {
+        "command": "ideaGit.push",
+        "mac": "cmd+shift+k",
+        "key": "ctrl+shift+k"
+      },
+      {
+        "command": "ideaGit.newBranch",
+        "mac": "cmd+alt+n",
+        "key": "ctrl+alt+n"
+      }
+    ],
+    "configuration": {
+      "title": "IDEA Git",
+      "properties": {
+        "ideaGit.language": {
+          "type": "string",
+          "enum": [
+            "zh-CN",
+            "en",
+            "auto"
+          ],
+          "default": "zh-CN",
+          "description": "插件界面语言 (zh-CN / en / auto)。"
+        },
+        "ideaGit.maxLogCount": {
+          "type": "number",
+          "default": 500,
+          "minimum": 100,
+          "maximum": 10000,
+          "description": "单次加载的最大提交条数（底部可继续加载更多，上限 10000）。"
+        },
+        "ideaGit.diffLayout": {
+          "type": "string",
+          "enum": [
+            "side-by-side",
+            "unified"
+          ],
+          "default": "side-by-side",
+          "description": "默认差异查看布局：并排 (side-by-side) 或统一 (unified)。"
+        },
+        "ideaGit.refBadgePosition": {
+          "type": "string",
+          "enum": [
+            "right",
+            "left"
+          ],
+          "default": "right",
+          "description": "提交日志中分支/标签徽章的对齐位置（IDEA 2025 默认右对齐）。"
+        },
+        "ideaGit.compactRefs": {
+          "type": "boolean",
+          "default": true,
+          "description": "合并同指向的本地与远程分支标签显示。"
+        },
+        "ideaGit.groupBranchesByDirectory": {
+          "type": "boolean",
+          "default": true,
+          "description": "在分支面板中按 '/' 分组目录显示。"
+        },
+        "ideaGit.groupFilesByDirectory": {
+          "type": "boolean",
+          "default": true,
+          "description": "在文件更改列表中按目录树分组显示。"
+        },
+        "ideaGit.showDiffPreview": {
+          "type": "boolean",
+          "default": false,
+          "description": "在 Git 日志面板右侧显示内嵌差异预览窗格。"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "watch": "node esbuild.mjs --watch",
+    "typecheck": "tsc --noEmit && tsc -p webview/tsconfig.json --noEmit",
+    "test:unit": "node --test --import tsx test/unit/*.test.ts",
+    "test:integration": "node --test --import tsx test/integration/*.test.ts",
+    "test": "npm run test:unit && npm run test:integration",
+    "package": "npm run build && npx @vscode/vsce package --allow-missing-repository"
+  },
+  "dependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@types/vscode": "^1.85.0",
+    "esbuild": "^0.25.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3"
+  }
+}

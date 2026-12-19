@@ -1,0 +1,9 @@
+node_modules/
+dist/
+out/
+*.vsix
+.idea/
+.DS_Store
+*.log
+.vscode-test/
+coverage/
