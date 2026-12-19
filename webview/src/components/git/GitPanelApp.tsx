@@ -189,6 +189,9 @@ export const GitPanelApp: React.FC = () => {
           setTags(msg.tags);
           setRemotes(msg.remotes);
           setActiveRepo(msg.repo);
+          setSelectedBranch((cur) =>
+            cur ? (msg.branches.find((b) => b.fullName === cur.fullName) ?? null) : null
+          );
           break;
         case 'logLoaded':
           setLogDataMap((prev) => {
@@ -940,7 +943,7 @@ export const GitPanelApp: React.FC = () => {
                     }}
                     onNavigateToHash={(hash) => navigateToHashOrRef(activeTab.id, hash)}
                     onBranchAction={(action, branch) => {
-                      if (action === 'pull') {
+                      if (action === 'pull' || (action === 'update' && branch.isCurrent)) {
                         setUpdateModalOpen(true);
                         return;
                       }

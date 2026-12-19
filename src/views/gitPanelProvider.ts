@@ -814,6 +814,99 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
         this.post({ type: 'toast', level: 'info', message: isRebase ? '变基拉取完成。' : '拉取合并完成。' });
         break;
       }
+      case 'update': {
+        if (branch.isCurrent) {
+          const strategy = await promptUpdateStrategy(branch.name);
+          if (!strategy) {
+            return;
+          }
+          const isRebase = strategy === 'rebase';
+          await vscode.window.withProgress(
+            {
+              location: vscode.ProgressLocation.Notification,
+              title: isRebase ? '正在变基拉取 (Pull --rebase)...' : '正在拉取并合并 (Pull)...',
+            },
+            () => this.ops.pull(repoRoot, isRebase, opCb)
+          );
+          await this.hooks.onMutated();
+          this.post({ type: 'toast', level: 'info', message: isRebase ? '变基拉取完成。' : '拉取合并完成。' });
+          break;
+        }
+
+        if (branch.type === 'remote') {
+          await vscode.window.withProgress(
+            {
+              location: vscode.ProgressLocation.Notification,
+              title: `正在提取远程分支 ${branch.name}...`,
+            },
+            () => this.ops.fetchRemoteBranch(repoRoot, branch.name)
+          );
+          await this.hooks.onMutated();
+          this.post({ type: 'toast', level: 'info', message: `已更新远程分支 ${branch.name}。` });
+          break;
+        }
+
+        const result = await vscode.window.withProgress(
+          {
+            location: vscode.ProgressLocation.Notification,
+            title: `正在更新分支 ${branch.name}（不切换当前分支）...`,
+          },
+          () => this.ops.updateBranchWithoutCheckout(repoRoot, branch.name)
+        );
+        await this.hooks.onMutated();
+
+        if (result.status === 'updated') {
+          this.post({
+            type: 'toast',
+            level: 'info',
+            message: `已更新分支 ${branch.name} (${result.fromHash?.slice(0, 7)} → ${result.toHash?.slice(0, 7)})。`,
+          });
+        } else if (result.status === 'up-to-date') {
+          this.post({
+            type: 'toast',
+            level: 'info',
+            message: `分支 ${branch.name} 已是最新 (${result.remoteName}/${result.remoteBranch})。`,
+          });
+        } else if (result.status === 'ahead') {
+          this.post({
+            type: 'toast',
+            level: 'info',
+            message: `分支 ${branch.name} 领先于 ${result.remoteName}/${result.remoteBranch}，无需更新。`,
+          });
+        } else if (result.status === 'no-upstream') {
+          this.post({
+            type: 'toast',
+            level: 'warning',
+            message: `分支 ${branch.name} 未关联远程跟踪分支，无法直接更新。`,
+          });
+        } else {
+          const msgText = `分支 ${branch.name} 与 ${result.remoteName}/${result.remoteBranch} 已分叉，无法在不切换分支的情况下快进更新。`;
+          this.post({ type: 'toast', level: 'warning', message: msgText });
+          const actionChoice = await vscode.window.showWarningMessage(msgText, '签出并更新...');
+          if (actionChoice === '签出并更新...') {
+            await this.ops.checkoutBranch(repoRoot, branch.name, 'local', opCb);
+            await this.stateService.recordRecentBranch(repoId, 'local', branch.name);
+            const strategy = await promptUpdateStrategy(branch.name);
+            if (strategy) {
+              const isRebase = strategy === 'rebase';
+              await vscode.window.withProgress(
+                {
+                  location: vscode.ProgressLocation.Notification,
+                  title: isRebase ? '正在变基拉取 (Pull --rebase)...' : '正在拉取并合并 (Pull)...',
+                },
+                () => this.ops.pull(repoRoot, isRebase, opCb)
+              );
+              this.post({
+                type: 'toast',
+                level: 'info',
+                message: `已签出并更新 ${branch.name}。`,
+              });
+            }
+            await this.hooks.onMutated();
+          }
+        }
+        break;
+      }
       case 'fetch': {
         await this.ops.fetchAll(repoRoot);
         await this.hooks.onMutated();

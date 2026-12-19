@@ -219,6 +219,9 @@ export class BranchPopupService implements vscode.Disposable {
     }
     if (!branch.isCurrent) {
       actions.push({ label: '$(git-branch) 签出 (Checkout)', id: 'checkout' });
+      if (branch.type === 'local') {
+        actions.push({ label: `$(arrow-down) 更新 '${branch.name}' (不切换分支)`, id: 'updateSelected' });
+      }
     }
     actions.push({ label: `$(add) 从 '${branch.name}' 新建分支...`, id: 'newBranchFrom' });
     if (!branch.isCurrent) {
@@ -254,6 +257,32 @@ export class BranchPopupService implements vscode.Disposable {
         case 'update':
           await vscode.commands.executeCommand('ideaGit.pull');
           break;
+        case 'updateSelected': {
+          const result = await vscode.window.withProgress(
+            {
+              location: vscode.ProgressLocation.Notification,
+              title: `正在更新分支 ${branch.name}（不切换当前分支）...`,
+            },
+            () => this.ops.updateBranchWithoutCheckout(repoRoot, branch.name)
+          );
+          await this.callbacks.onMutated();
+          if (result.status === 'updated') {
+            vscode.window.showInformationMessage(
+              `已更新分支 ${branch.name} (${result.fromHash?.slice(0, 7)} → ${result.toHash?.slice(0, 7)})。`
+            );
+          } else if (result.status === 'up-to-date') {
+            vscode.window.showInformationMessage(`分支 ${branch.name} 已是最新。`);
+          } else if (result.status === 'ahead') {
+            vscode.window.showInformationMessage(`分支 ${branch.name} 领先远程，无需更新。`);
+          } else if (result.status === 'no-upstream') {
+            vscode.window.showWarningMessage(`分支 ${branch.name} 未关联远程跟踪分支，无法直接更新。`);
+          } else {
+            vscode.window.showWarningMessage(
+              `分支 ${branch.name} 与 ${result.remoteName}/${result.remoteBranch} 已分叉，请先签出后再拉取合并或变基。`
+            );
+          }
+          break;
+        }
         case 'push':
           this.callbacks.onOpenPushDialog();
           break;

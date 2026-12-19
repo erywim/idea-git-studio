@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import type { BranchInfo, TagInfo } from '@protocol/messages';
 import {
+  IconArrowDown,
   IconBranch,
   IconChevronDown,
   IconChevronLeft,
@@ -49,6 +50,7 @@ interface BranchesPaneProps {
       | 'delete'
       | 'push'
       | 'pull'
+      | 'update'
       | 'fetch'
       | 'toggleFavorite'
       | 'compareWithCurrent'
@@ -201,10 +203,16 @@ export const BranchesPane: React.FC<BranchesPaneProps> = ({
       { type: 'separator' },
       ...(b.isCurrent
         ? [
-            { id: 'pull', label: '更新 (拉取 / Rebase)...', onClick: () => onBranchAction('pull', b) },
+            { id: 'pull', label: `更新 '${b.name}' (拉取 / Rebase)...`, onClick: () => onBranchAction('pull', b) },
             { id: 'push', label: '推送 (Push)...', onClick: () => onBranchAction('push', b) },
           ]
-        : []),
+        : b.type === 'local'
+          ? [
+              { id: 'update', label: `更新 '${b.name}'`, onClick: () => onBranchAction('update', b) },
+            ]
+          : [
+              { id: 'update', label: `提取 '${b.name}' (Fetch)`, onClick: () => onBranchAction('update', b) },
+            ]),
       ...(b.type === 'local'
         ? [{ id: 'rename', label: '重命名...', onClick: () => onBranchAction('rename', b) }]
         : []),
@@ -389,6 +397,15 @@ export const BranchesPane: React.FC<BranchesPaneProps> = ({
           onClick={() => setOnlyMineOrFav((v) => !v)}
         >
           <IconSearch size={14} />
+        </button>
+        <button
+          type="button"
+          className="ig-icon-btn"
+          disabled={!selectedBranch}
+          title={selectedBranch ? `更新所选分支 (${selectedBranch.name})` : '更新所选分支'}
+          onClick={() => selectedBranch && onBranchAction('update', selectedBranch)}
+        >
+          <IconArrowDown size={14} />
         </button>
         <button type="button" className="ig-icon-btn" title="提取所有远程 (Fetch)" onClick={onFetchAll}>
           <IconFetch size={14} />

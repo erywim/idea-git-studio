@@ -31,6 +31,15 @@ export interface OperationCallbacks {
   onConflictsDetected?: (conflictedFiles: string[]) => Promise<void>;
 }
 
+export interface UpdateBranchResult {
+  status: 'updated' | 'up-to-date' | 'ahead' | 'diverged' | 'no-upstream';
+  branchName: string;
+  remoteName?: string;
+  remoteBranch?: string;
+  fromHash?: string;
+  toHash?: string;
+}
+
 export class GitOperations {
   constructor(private readonly cli: GitCli) {}
 
@@ -115,6 +124,122 @@ export class GitOperations {
       }
       throw error;
     }
+  }
+
+  /**
+   * IntelliJ IDEA "Update Selected" for a non-current local branch:
+   * fetches its remote tracking branch and fast-forwards refs/heads/<branch>
+   * without switching HEAD or modifying the working tree / index.
+   */
+  async updateBranchWithoutCheckout(
+    repoRoot: string,
+    branchName: string
+  ): Promise<UpdateBranchResult> {
+    const remoteRes = await this.cli.exec(
+      ['config', '--get', `branch.${branchName}.remote`],
+      { cwd: repoRoot, silent: true, allowNonZero: true }
+    );
+    const mergeRes = await this.cli.exec(
+      ['config', '--get', `branch.${branchName}.merge`],
+      { cwd: repoRoot, silent: true, allowNonZero: true }
+    );
+
+    let remoteName = remoteRes.exitCode === 0 ? remoteRes.stdout.trim() : '';
+    let remoteBranch =
+      mergeRes.exitCode === 0
+        ? mergeRes.stdout.trim().replace(/^refs\/heads\//, '')
+        : '';
+
+    if (!remoteName || !remoteBranch) {
+      // Fallback: match existing remote-tracking ref with same branch name
+      const remotesOut = await this.cli.exec(['remote'], {
+        cwd: repoRoot,
+        silent: true,
+        allowNonZero: true,
+      });
+      const remoteList = remotesOut.stdout
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const preferred = remoteList.includes('origin')
+        ? ['origin', ...remoteList.filter((r) => r !== 'origin')]
+        : remoteList;
+      for (const rem of preferred) {
+        const check = await this.cli.exec(
+          ['show-ref', '--verify', '--quiet', `refs/remotes/${rem}/${branchName}`],
+          { cwd: repoRoot, silent: true, allowNonZero: true }
+        );
+        if (check.exitCode === 0) {
+          remoteName = rem;
+          remoteBranch = branchName;
+          break;
+        }
+      }
+    }
+
+    if (!remoteName || !remoteBranch) {
+      return { status: 'no-upstream', branchName };
+    }
+
+    // 1. Fetch latest remote tip into refs/remotes/<remote>/<remoteBranch>
+    await this.cli.exec(
+      ['fetch', remoteName, `+refs/heads/${remoteBranch}:refs/remotes/${remoteName}/${remoteBranch}`],
+      { cwd: repoRoot }
+    );
+
+    const localHashRes = await this.cli.exec(['rev-parse', `refs/heads/${branchName}`], {
+      cwd: repoRoot,
+      silent: true,
+    });
+    const remoteHashRes = await this.cli.exec(
+      ['rev-parse', `refs/remotes/${remoteName}/${remoteBranch}`],
+      { cwd: repoRoot, silent: true }
+    );
+    const fromHash = localHashRes.stdout.trim();
+    const toHash = remoteHashRes.stdout.trim();
+
+    if (fromHash === toHash) {
+      return { status: 'up-to-date', branchName, remoteName, remoteBranch, fromHash, toHash };
+    }
+
+    // 2. Check if local branch can be cleanly fast-forwarded
+    const canFastForward = await this.cli.exec(
+      ['merge-base', '--is-ancestor', fromHash, toHash],
+      { cwd: repoRoot, silent: true, allowNonZero: true }
+    );
+    if (canFastForward.exitCode === 0) {
+      // Local ref-to-ref fetch enforces fast-forward, updates reflog, and respects linked worktrees.
+      await this.cli.exec(
+        ['fetch', '.', `refs/remotes/${remoteName}/${remoteBranch}:refs/heads/${branchName}`],
+        { cwd: repoRoot }
+      );
+      return { status: 'updated', branchName, remoteName, remoteBranch, fromHash, toHash };
+    }
+
+    // 3. Check if local branch is strictly ahead (no incoming commits)
+    const isAheadOnly = await this.cli.exec(
+      ['merge-base', '--is-ancestor', toHash, fromHash],
+      { cwd: repoRoot, silent: true, allowNonZero: true }
+    );
+    if (isAheadOnly.exitCode === 0) {
+      return { status: 'ahead', branchName, remoteName, remoteBranch, fromHash, toHash };
+    }
+
+    return { status: 'diverged', branchName, remoteName, remoteBranch, fromHash, toHash };
+  }
+
+  async fetchRemoteBranch(repoRoot: string, remoteFullName: string): Promise<void> {
+    const slashIdx = remoteFullName.indexOf('/');
+    if (slashIdx <= 0) {
+      await this.fetchAll(repoRoot);
+      return;
+    }
+    const remoteName = remoteFullName.slice(0, slashIdx);
+    const remoteBranch = remoteFullName.slice(slashIdx + 1);
+    await this.cli.exec(
+      ['fetch', remoteName, `+refs/heads/${remoteBranch}:refs/remotes/${remoteName}/${remoteBranch}`],
+      { cwd: repoRoot }
+    );
   }
 
   async push(

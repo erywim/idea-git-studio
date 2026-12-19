@@ -228,4 +228,82 @@ describe('Edge Cases: Empty Repo, Detached HEAD, Binary Diff, Single-Hunk Revert
     );
     assert.equal(afterMerge.rows[0].parents.length, 2);
   });
+
+  it('updates a non-current local branch without switching HEAD or touching dirty working tree', async () => {
+    const bare = path.join(tmpDir, 'upd-bare.git');
+    const cloneA = path.join(tmpDir, 'upd-a');
+    const cloneB = path.join(tmpDir, 'upd-b');
+
+    await cli.exec(['init', '--bare', bare], { cwd: tmpDir });
+    await cli.exec(['clone', bare, cloneA], { cwd: tmpDir });
+    await cli.exec(['config', 'user.name', 'A'], { cwd: cloneA });
+    await cli.exec(['config', 'user.email', 'a@test.com'], { cwd: cloneA });
+    await fs.writeFile(path.join(cloneA, 'app.txt'), 'v1\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: cloneA });
+    await cli.exec(['commit', '-m', 'init'], { cwd: cloneA });
+    await cli.exec(['branch', '-M', 'main'], { cwd: cloneA });
+    await cli.exec(['push', '-u', 'origin', 'main'], { cwd: cloneA });
+
+    // Create and push feature-sync branch
+    await cli.exec(['checkout', '-b', 'feature-sync'], { cwd: cloneA });
+    await fs.writeFile(path.join(cloneA, 'feat.txt'), 'f1\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: cloneA });
+    await cli.exec(['commit', '-m', 'feat-1'], { cwd: cloneA });
+    await cli.exec(['push', '-u', 'origin', 'feature-sync'], { cwd: cloneA });
+
+    // Clone B tracks feature-sync, then switches back to main with dirty uncommitted changes
+    await cli.exec(['clone', bare, cloneB], { cwd: tmpDir });
+    await cli.exec(['config', 'user.name', 'B'], { cwd: cloneB });
+    await cli.exec(['config', 'user.email', 'b@test.com'], { cwd: cloneB });
+    await cli.exec(['checkout', '-b', 'feature-sync', '--track', 'origin/feature-sync'], { cwd: cloneB });
+    await cli.exec(['checkout', '-b', 'local-only'], { cwd: cloneB });
+    await cli.exec(['checkout', 'main'], { cwd: cloneB });
+    await fs.writeFile(path.join(cloneB, 'app.txt'), 'dirty uncommitted work on main\n', 'utf8');
+
+    // Clone A pushes a new commit to feature-sync
+    await fs.writeFile(path.join(cloneA, 'feat.txt'), 'f1\nf2\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: cloneA });
+    await cli.exec(['commit', '-m', 'feat-2'], { cwd: cloneA });
+    await cli.exec(['push', 'origin', 'feature-sync'], { cwd: cloneA });
+    const expectedHash = (await cli.exec(['rev-parse', 'HEAD'], { cwd: cloneA })).stdout.trim();
+
+    // Update feature-sync from cloneB while staying on dirty main!
+    const res = await ops.updateBranchWithoutCheckout(cloneB, 'feature-sync');
+    assert.equal(res.status, 'updated');
+    assert.equal(res.toHash, expectedHash);
+    assert.equal(await ops.getCurrentBranch(cloneB), 'main');
+    assert.equal(await fs.readFile(path.join(cloneB, 'app.txt'), 'utf8'), 'dirty uncommitted work on main\n');
+
+    // Verify both local branch and remote-tracking ref point to expectedHash (0 behind, 0 ahead)
+    const snap = await loadRefsSnapshot(cli, 'upd-b', cloneB, [], []);
+    const featBranch = snap.branches.find((b) => b.type === 'local' && b.name === 'feature-sync');
+    assert.ok(featBranch);
+    assert.equal(featBranch.hash, expectedHash);
+    assert.equal(featBranch.behind, 0);
+    assert.equal(featBranch.ahead, 0);
+
+    // Calling again reports up-to-date
+    const second = await ops.updateBranchWithoutCheckout(cloneB, 'feature-sync');
+    assert.equal(second.status, 'up-to-date');
+
+    // Branch without upstream reports no-upstream
+    const noUp = await ops.updateBranchWithoutCheckout(cloneB, 'local-only');
+    assert.equal(noUp.status, 'no-upstream');
+
+    // Diverged branch reports diverged safely without losing commits or leaving main
+    await cli.exec(['checkout', 'feature-sync'], { cwd: cloneB });
+    await fs.writeFile(path.join(cloneB, 'local-div.txt'), 'local\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: cloneB });
+    await cli.exec(['commit', '-m', 'local-div'], { cwd: cloneB });
+    await cli.exec(['checkout', 'main'], { cwd: cloneB });
+
+    await fs.writeFile(path.join(cloneA, 'remote-div.txt'), 'remote\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: cloneA });
+    await cli.exec(['commit', '-m', 'remote-div'], { cwd: cloneA });
+    await cli.exec(['push', 'origin', 'feature-sync'], { cwd: cloneA });
+
+    const divRes = await ops.updateBranchWithoutCheckout(cloneB, 'feature-sync');
+    assert.equal(divRes.status, 'diverged');
+    assert.equal(await ops.getCurrentBranch(cloneB), 'main');
+  });
 });

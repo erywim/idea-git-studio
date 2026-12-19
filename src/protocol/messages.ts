@@ -373,7 +373,7 @@ export type GitPanelToExtMessage =
   | { type: 'updatePreferences'; patch: Partial<UiPreferences> }
   | { type: 'clearConsole' }
   /* Branch operations */
-  | { type: 'branchAction'; action: 'checkout' | 'newBranchFrom' | 'checkoutAndRebase' | 'rebaseOnto' | 'mergeIntoCurrent' | 'rename' | 'delete' | 'push' | 'pull' | 'fetch' | 'toggleFavorite' | 'compareWithCurrent' | 'showDiffWithWorking'; branch: BranchInfo }
+  | { type: 'branchAction'; action: 'checkout' | 'newBranchFrom' | 'checkoutAndRebase' | 'rebaseOnto' | 'mergeIntoCurrent' | 'rename' | 'delete' | 'push' | 'pull' | 'update' | 'fetch' | 'toggleFavorite' | 'compareWithCurrent' | 'showDiffWithWorking'; branch: BranchInfo }
   | { type: 'fetchAll' }
   | { type: 'pullCurrent'; rebase?: boolean }
   | { type: 'openPushDialog' }
