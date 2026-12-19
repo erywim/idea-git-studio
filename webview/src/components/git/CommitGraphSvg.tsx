@@ -12,18 +12,42 @@ export const GRAPH_PALETTE = [
   '#5C9CF5', // Sky Blue
 ];
 
-export const LANE_WIDTH = 14;
+export const LANE_WIDTH = 12;
 export const ROW_HEIGHT = 24;
 
 interface CommitGraphSvgProps {
   graph: GraphRow;
-  maxLanes: number;
 }
 
-export const CommitGraphSvg: React.FC<CommitGraphSvgProps> = React.memo(({ graph, maxLanes }) => {
-  const lanes = Math.max(1, Math.min(maxLanes, 14));
+/**
+ * Computes the tight lane span actually occupied on this specific commit row,
+ * matching IntelliJ IDEA's VcsLogGraphTable where the commit message hugs the graph.
+ */
+export function computeRowLaneSpan(graph: GraphRow): number {
+  let maxCol = graph.column;
+  for (const edge of graph.incomingEdges) {
+    if (edge.fromColumn > maxCol) {
+      maxCol = edge.fromColumn;
+    }
+    if (edge.toColumn > maxCol) {
+      maxCol = edge.toColumn;
+    }
+  }
+  for (const edge of graph.outgoingEdges) {
+    if (edge.fromColumn > maxCol) {
+      maxCol = edge.fromColumn;
+    }
+    if (edge.toColumn > maxCol) {
+      maxCol = edge.toColumn;
+    }
+  }
+  return Math.min(Math.max(1, maxCol + 1), 16);
+}
+
+export const CommitGraphSvg: React.FC<CommitGraphSvgProps> = React.memo(({ graph }) => {
+  const lanes = computeRowLaneSpan(graph);
   const width = lanes * LANE_WIDTH + 6;
-  const cx = (col: number) => col * LANE_WIDTH + LANE_WIDTH / 2;
+  const cx = (col: number) => col * LANE_WIDTH + LANE_WIDTH / 2 + 1;
   const midY = ROW_HEIGHT / 2;
   const nodeX = cx(graph.column);
   const nodeColor = GRAPH_PALETTE[graph.colorIndex % GRAPH_PALETTE.length];
@@ -49,7 +73,7 @@ export const CommitGraphSvg: React.FC<CommitGraphSvgProps> = React.memo(({ graph
               x2={x2}
               y2={midY}
               stroke={stroke}
-              strokeWidth={1.8}
+              strokeWidth={1.75}
             />
           );
         }
@@ -59,7 +83,7 @@ export const CommitGraphSvg: React.FC<CommitGraphSvgProps> = React.memo(({ graph
             d={`M ${x1} 0 C ${x1} ${midY * 0.72}, ${x2} ${midY * 0.28}, ${x2} ${midY}`}
             fill="none"
             stroke={stroke}
-            strokeWidth={1.8}
+            strokeWidth={1.75}
           />
         );
       })}
@@ -78,7 +102,7 @@ export const CommitGraphSvg: React.FC<CommitGraphSvgProps> = React.memo(({ graph
               x2={x2}
               y2={ROW_HEIGHT}
               stroke={stroke}
-              strokeWidth={1.8}
+              strokeWidth={1.75}
             />
           );
         }
@@ -88,7 +112,7 @@ export const CommitGraphSvg: React.FC<CommitGraphSvgProps> = React.memo(({ graph
             d={`M ${x1} ${midY} C ${x1} ${midY + (ROW_HEIGHT - midY) * 0.72}, ${x2} ${midY + (ROW_HEIGHT - midY) * 0.28}, ${x2} ${ROW_HEIGHT}`}
             fill="none"
             stroke={stroke}
-            strokeWidth={1.8}
+            strokeWidth={1.75}
           />
         );
       })}
@@ -96,13 +120,13 @@ export const CommitGraphSvg: React.FC<CommitGraphSvgProps> = React.memo(({ graph
       {/* Commit Node Dot */}
       {graph.isHead ? (
         <g>
-          <circle cx={nodeX} cy={midY} r={5.4} fill="var(--ig-bg)" stroke={nodeColor} strokeWidth={2} />
-          <circle cx={nodeX} cy={midY} r={2.3} fill={nodeColor} />
+          <circle cx={nodeX} cy={midY} r={4.8} fill="var(--ig-bg)" stroke={nodeColor} strokeWidth={1.8} />
+          <circle cx={nodeX} cy={midY} r={2.1} fill={nodeColor} />
         </g>
       ) : graph.isMerge ? (
-        <circle cx={nodeX} cy={midY} r={4.2} fill="var(--ig-bg)" stroke={nodeColor} strokeWidth={2} />
+        <circle cx={nodeX} cy={midY} r={4.0} fill="var(--ig-bg)" stroke={nodeColor} strokeWidth={1.9} />
       ) : (
-        <circle cx={nodeX} cy={midY} r={3.6} fill={nodeColor} />
+        <circle cx={nodeX} cy={midY} r={3.4} fill={nodeColor} />
       )}
     </svg>
   );

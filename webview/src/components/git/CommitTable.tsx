@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { CommitRef, LogRow, UiPreferences } from '@protocol/messages';
 import type { ContextMenuEntry } from '../common/ContextMenu';
 import { VirtualList } from '../common/VirtualList';
@@ -25,6 +25,15 @@ interface DisplayRefBadge {
   secondColor?: string;
   isHead: boolean;
   tooltip: string;
+}
+
+const DEFAULT_AUTHOR_W = 115;
+const DEFAULT_DATE_W = 98;
+const DEFAULT_HASH_W = 72;
+const ROW_RIGHT_PADDING = 4;
+
+function clamp(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, val));
 }
 
 function formatRefBadges(refs: CommitRef[], compact: boolean): DisplayRefBadge[] {
@@ -105,37 +114,83 @@ export const CommitTable: React.FC<CommitTableProps> = ({
   onLoadMore,
   onCommitContextMenu,
 }) => {
-  const [authorWidth, setAuthorWidth] = useState(115);
-  const [dateWidth, setDateWidth] = useState(96);
-  const [hashWidth, setHashWidth] = useState(72);
+  const [authorWidth, setAuthorWidth] = useState(DEFAULT_AUTHOR_W);
+  const [dateWidth, setDateWidth] = useState(DEFAULT_DATE_W);
+  const [hashWidth, setHashWidth] = useState(DEFAULT_HASH_W);
+  const [draggingCol, setDraggingCol] = useState<'author' | 'date' | 'hash' | null>(null);
+  const [scrollbarWidth, setScrollbarWidth] = useState(0);
+  const wrapRef = useRef<HTMLDivElement>(null);
   const lastClickedIdxRef = useRef<number>(-1);
 
   const selectedSet = useMemo(() => new Set(selectedHashes), [selectedHashes]);
-  const maxLanes = useMemo(
-    () => Math.max(1, ...rows.map((r) => r.graph.activeLaneCount)),
-    [rows]
-  );
 
-  const startResize = (
-    e: React.MouseEvent,
-    initial: number,
-    setter: React.Dispatch<React.SetStateAction<number>>,
-    min: number,
-    max: number
-  ) => {
-    e.preventDefault();
-    const startX = e.clientX;
-    const onMove = (ev: MouseEvent) => {
-      // Dragging left edge increases right-aligned column width
-      const next = Math.max(min, Math.min(max, initial + (ev.clientX - startX)));
-      setter(next);
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    if (!wrap) {
+      return;
+    }
+    const updateScrollbar = () => {
+      const scrollEl = wrap.querySelector('.ig-commit-scroll') as HTMLElement | null;
+      if (scrollEl) {
+        setScrollbarWidth(Math.max(0, wrap.clientWidth - scrollEl.clientWidth));
+      }
     };
+    updateScrollbar();
+    const ro = new ResizeObserver(updateScrollbar);
+    ro.observe(wrap);
+    return () => ro.disconnect();
+  }, [rows.length]);
+
+  const startDividerResize = (e: React.MouseEvent, boundary: 'author' | 'date' | 'hash') => {
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startAuthor = authorWidth;
+    const startDate = dateWidth;
+    const startHash = hashWidth;
+
+    setDraggingCol(boundary);
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+
+    const onMove = (ev: MouseEvent) => {
+      const dx = ev.clientX - startX;
+      if (boundary === 'author') {
+        // Left edge of Author column: dragging left widens Author, dragging right widens Subject
+        setAuthorWidth(clamp(startAuthor - dx, 56, 360));
+      } else if (boundary === 'date') {
+        // Left edge of Date column: tracks cursor 1:1, resizing Date & Author adjacently
+        const nextDate = clamp(startDate - dx, 64, 280);
+        const appliedDelta = nextDate - startDate;
+        const nextAuthor = clamp(startAuthor - appliedDelta, 56, 360);
+        setDateWidth(nextDate);
+        setAuthorWidth(nextAuthor);
+      } else {
+        // Left edge of Hash column: tracks cursor 1:1, resizing Hash & Date adjacently
+        const nextHash = clamp(startHash - dx, 54, 160);
+        const appliedDelta = nextHash - startHash;
+        const nextDate = clamp(startDate - appliedDelta, 64, 280);
+        setHashWidth(nextHash);
+        setDateWidth(nextDate);
+      }
+    };
+
     const onUp = () => {
+      setDraggingCol(null);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
     };
+
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
+  };
+
+  const resetWidths = () => {
+    setAuthorWidth(DEFAULT_AUTHOR_W);
+    setDateWidth(DEFAULT_DATE_W);
+    setHashWidth(DEFAULT_HASH_W);
   };
 
   const handleRowClick = (e: React.MouseEvent, row: LogRow, index: number) => {
@@ -186,39 +241,16 @@ export const CommitTable: React.FC<CommitTableProps> = ({
     );
   }
 
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
-      {/* Resizable Column Headers */}
-      <div className="ig-log-header">
-        <div className="ig-log-header-cell" style={{ flex: 1 }}>
-          主题
-        </div>
-        <div className="ig-log-header-cell" style={{ width: authorWidth, flexShrink: 0 }}>
-          作者
-          <div
-            className="ig-col-resize"
-            onMouseDown={(e) => startResize(e, authorWidth, setAuthorWidth, 65, 240)}
-          />
-        </div>
-        <div className="ig-log-header-cell" style={{ width: dateWidth, flexShrink: 0, justifyContent: 'flex-end' }}>
-          日期
-          <div
-            className="ig-col-resize"
-            onMouseDown={(e) => startResize(e, dateWidth, setDateWidth, 70, 180)}
-          />
-        </div>
-        {preferences.showHashColumn && (
-          <div className="ig-log-header-cell" style={{ width: hashWidth, flexShrink: 0 }}>
-            哈希
-            <div
-              className="ig-col-resize"
-              onMouseDown={(e) => startResize(e, hashWidth, setHashWidth, 58, 120)}
-            />
-          </div>
-        )}
-      </div>
+  const hashOffset = preferences.showHashColumn ? hashWidth : 0;
+  const baseRight = scrollbarWidth + ROW_RIGHT_PADDING;
+  const authorDividerRight = baseRight + hashOffset + dateWidth + authorWidth - 3;
+  const dateDividerRight = baseRight + hashOffset + dateWidth - 3;
+  const hashDividerRight = baseRight + hashWidth - 3;
 
+  return (
+    <div ref={wrapRef} className="ig-commit-table-wrap">
       <VirtualList
+        className="ig-commit-scroll"
         items={rows}
         rowHeight={ROW_HEIGHT}
         scrollToIndex={scrollToIndex}
@@ -277,7 +309,7 @@ export const CommitTable: React.FC<CommitTableProps> = ({
             >
               <div className="ig-commit-main-cell">
                 <div className="ig-graph-cell">
-                  <CommitGraphSvg graph={row.graph} maxLanes={maxLanes} />
+                  <CommitGraphSvg graph={row.graph} />
                 </div>
                 {preferences.refBadgePosition === 'left' && refsEl}
                 <span
@@ -304,6 +336,28 @@ export const CommitTable: React.FC<CommitTableProps> = ({
           );
         }}
       />
+
+      {/* Invisible full-height IDEA-style column resizers (hover reveals col-resize cursor & hairline) */}
+      <div
+        className={`ig-col-divider${draggingCol === 'author' ? ' dragging' : ''}`}
+        style={{ right: authorDividerRight }}
+        onMouseDown={(e) => startDividerResize(e, 'author')}
+        onDoubleClick={resetWidths}
+      />
+      <div
+        className={`ig-col-divider${draggingCol === 'date' ? ' dragging' : ''}`}
+        style={{ right: dateDividerRight }}
+        onMouseDown={(e) => startDividerResize(e, 'date')}
+        onDoubleClick={resetWidths}
+      />
+      {preferences.showHashColumn && (
+        <div
+          className={`ig-col-divider${draggingCol === 'hash' ? ' dragging' : ''}`}
+          style={{ right: hashDividerRight }}
+          onMouseDown={(e) => startDividerResize(e, 'hash')}
+          onDoubleClick={resetWidths}
+        />
+      )}
     </div>
   );
 };
