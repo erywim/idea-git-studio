@@ -935,6 +935,12 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
     }
   }
 
+  refreshEditorTheme(css: string): void {
+    if (this.view && this.isReady) {
+      this.post({ type: 'editorThemeUpdated', css });
+    }
+  }
+
   dispose(): void {
     this.consoleUnsub?.();
   }

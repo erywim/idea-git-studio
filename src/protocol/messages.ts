@@ -410,7 +410,8 @@ export type ExtToGitPanelMessage =
   | { type: 'pushPreviewLoaded'; preview: PushPreviewPayload }
   | { type: 'focusCommit'; hash: string }
   | { type: 'loading'; tabId?: string; busy: boolean; message?: string }
-  | { type: 'toast'; level: 'info' | 'warning' | 'error'; message: string };
+  | { type: 'toast'; level: 'info' | 'warning' | 'error'; message: string }
+  | { type: 'editorThemeUpdated'; css: string };
 
 /* ================= Messages: Commit Panel ================= */
 
@@ -470,7 +471,8 @@ export type DiffViewerToExtMessage =
   | { type: 'hunkAction'; action: 'revert' | 'stage' | 'unstage'; hunk: DiffHunk };
 
 export type ExtToDiffViewerMessage =
-  | { type: 'loadDiff'; payload: DiffNavigationPayload; language: 'zh-CN' | 'en' };
+  | { type: 'loadDiff'; payload: DiffNavigationPayload; language: 'zh-CN' | 'en' }
+  | { type: 'editorThemeUpdated'; css: string };
 
 /* ================= Messages: Three-Pane Merge Editor ================= */
 
@@ -483,4 +485,5 @@ export type MergeEditorToExtMessage =
 
 export type ExtToMergeEditorMessage =
   | { type: 'loadMerge'; payload: MergeFilePayload; language: 'zh-CN' | 'en' }
-  | { type: 'saved'; remainingFiles: string[] };
+  | { type: 'saved'; remainingFiles: string[] }
+  | { type: 'editorThemeUpdated'; css: string };

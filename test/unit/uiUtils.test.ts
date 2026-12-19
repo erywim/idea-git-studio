@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { BranchInfo } from '../../src/protocol/messages';
+import {
+  computeEditorLineHeight,
+  extractTokenPalette,
+  stripJsonCommentsAndTrailingCommas,
+} from '../../src/services/editorThemeParser';
 import { buildBranchTree } from '../../webview/src/utils/branchTree';
 import { buildFileTree, collectFilePaths, collectFolderIds } from '../../webview/src/utils/fileTree';
 import { tokenizeSyntaxLine } from '../../webview/src/utils/syntaxHighlight';
@@ -103,5 +108,50 @@ describe('syntaxHighlight tokenizer', () => {
     const sql = tokenizeSyntaxLine("select id from users -- all", 'sql');
     assert.ok(sql.some((t) => t.text === 'select' && t.className === 'tok-keyword'));
     assert.ok(sql.some((t) => t.text === '-- all' && t.className === 'tok-comment'));
+
+    const go = tokenizeSyntaxLine('if err != nil { return parse(url) }', 'go');
+    assert.ok(go.some((t) => t.text === 'if' && t.className === 'tok-control'));
+    assert.ok(go.some((t) => t.text === 'return' && t.className === 'tok-control'));
+    assert.ok(go.some((t) => t.text === 'nil' && t.className === 'tok-keyword'));
+    assert.ok(go.some((t) => t.text === 'parse' && t.className === 'tok-fn'));
+  });
+});
+
+describe('editorThemeParser (VS Code theme & font sync)', () => {
+  it('strips JSONC comments and trailing commas without corrupting URLs', () => {
+    const raw = `{
+      // line comment
+      "name": "Custom", /* block */
+      "url": "https://example.com/theme",
+      "tokenColors": [
+        { "scope": "comment", "settings": { "foreground": "#778899", }, },
+      ],
+    }`;
+    const parsed = JSON.parse(stripJsonCommentsAndTrailingCommas(raw));
+    assert.equal(parsed.url, 'https://example.com/theme');
+    assert.equal(parsed.tokenColors[0].settings.foreground, '#778899');
+  });
+
+  it('computes VS Code editor line height accurately', () => {
+    assert.equal(computeEditorLineHeight(14, 0), 21);
+    assert.equal(computeEditorLineHeight(12, 0), 18);
+    assert.equal(computeEditorLineHeight(14, 1.6), 22);
+    assert.equal(computeEditorLineHeight(14, 24), 24);
+  });
+
+  it('extracts TextMate palette colors with Dark/Light Modern fallbacks', () => {
+    const palette = extractTokenPalette(
+      [
+        { scope: ['comment'], settings: { foreground: '#6a9955', fontStyle: 'italic' } },
+        { scope: 'keyword.control', settings: { foreground: '#ff79c6' } },
+        { scope: 'entity.name.function', settings: { foreground: '#50fa7b' } },
+      ],
+      false
+    );
+    assert.equal(palette.comment, '#6a9955');
+    assert.equal(palette.commentItalic, true);
+    assert.equal(palette.control, '#ff79c6');
+    assert.equal(palette.fn, '#50fa7b');
+    assert.equal(palette.string, '#ce9178');
   });
 });

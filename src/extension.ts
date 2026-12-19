@@ -6,6 +6,7 @@ import { buildRemoteLink } from './git/remoteUrl';
 import { RepoManager } from './git/repoManager';
 import { BlameController } from './services/blameController';
 import { BranchPopupService } from './services/branchPopup';
+import { buildEditorThemeSnapshot } from './services/editorTheme';
 import { promptUpdateStrategy } from './services/pullPrompt';
 import { WorkspaceStateService } from './services/workspaceState';
 import { CommitViewProvider } from './views/commitViewProvider';
@@ -457,6 +458,30 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       if (typeof hash === 'string' && hash) {
         await vscode.env.clipboard.writeText(hash);
         vscode.window.showInformationMessage(`已复制哈希: ${hash.slice(0, 7)}`);
+      }
+    })
+  );
+
+  const pushEditorTheme = () => {
+    const { css } = buildEditorThemeSnapshot();
+    diffManager.refreshEditorTheme(css);
+    mergeManager.refreshEditorTheme(css);
+    gitPanelProvider.refreshEditorTheme(css);
+  };
+
+  context.subscriptions.push(
+    vscode.window.onDidChangeActiveColorTheme(pushEditorTheme),
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (
+        e.affectsConfiguration('workbench.colorTheme') ||
+        e.affectsConfiguration('editor.fontSize') ||
+        e.affectsConfiguration('editor.fontFamily') ||
+        e.affectsConfiguration('editor.lineHeight') ||
+        e.affectsConfiguration('editor.tabSize') ||
+        e.affectsConfiguration('editor.fontLigatures') ||
+        e.affectsConfiguration('editor.tokenColorCustomizations')
+      ) {
+        pushEditorTheme();
       }
     })
   );

@@ -9,6 +9,7 @@ import type {
 } from '@protocol/messages';
 import { GlobalTooltip } from '../components/common/GlobalTooltip';
 import { IdeaDiffView } from '../components/diff/IdeaDiffView';
+import { applyEditorThemeCss } from '../utils/editorTheme';
 import { getVsCodeApi } from '../vscodeApi';
 import '../styles/tokens.css';
 import '../styles/common.css';
@@ -28,6 +29,8 @@ const DiffViewerApp: React.FC = () => {
       if (msg.type === 'loadDiff') {
         setNav(msg.payload);
         setLayout(msg.payload.layout);
+      } else if (msg.type === 'editorThemeUpdated') {
+        applyEditorThemeCss(msg.css);
       }
     };
     window.addEventListener('message', onMessage);

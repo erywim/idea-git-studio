@@ -220,6 +220,12 @@ export class DiffPanelManager implements vscode.Disposable {
     await this.panel.webview.postMessage(msg);
   }
 
+  refreshEditorTheme(css: string): void {
+    if (this.panel && this.panelReady) {
+      void this.panel.webview.postMessage({ type: 'editorThemeUpdated', css } satisfies ExtToDiffViewerMessage);
+    }
+  }
+
   dispose(): void {
     this.panel?.dispose();
     for (const d of this.disposables) {

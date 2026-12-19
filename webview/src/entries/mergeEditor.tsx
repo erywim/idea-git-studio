@@ -7,6 +7,7 @@ import type {
 } from '@protocol/messages';
 import { GlobalTooltip } from '../components/common/GlobalTooltip';
 import { ThreePaneMergeView } from '../components/merge/ThreePaneMergeView';
+import { applyEditorThemeCss } from '../utils/editorTheme';
 import { getVsCodeApi } from '../vscodeApi';
 import '../styles/tokens.css';
 import '../styles/common.css';
@@ -24,6 +25,8 @@ const MergeEditorApp: React.FC = () => {
       const msg = event.data;
       if (msg.type === 'loadMerge') {
         setPayload(msg.payload);
+      } else if (msg.type === 'editorThemeUpdated') {
+        applyEditorThemeCss(msg.css);
       }
     };
     window.addEventListener('message', onMessage);

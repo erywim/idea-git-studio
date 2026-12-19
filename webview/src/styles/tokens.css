@@ -36,7 +36,13 @@
   --ig-font-ui: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif);
   --ig-font-mono: var(--vscode-editor-font-family, 'JetBrains Mono', Menlo, Monaco, Consolas, monospace);
   --ig-font-size: 12px;
-  --ig-mono-size: 12px;
+  --ig-mono-size: var(--ig-editor-font-size, var(--vscode-editor-font-size, 14px));
+  --ig-diff-row-height: 21px;
+  --ig-editor-tab-size: 4;
+  --ig-editor-ligatures: none;
+  --ig-editor-fg: var(--vscode-editor-foreground, var(--vscode-foreground, #cccccc));
+  --ig-editor-gutter-bg: var(--vscode-editorGutter-background, var(--vscode-editor-background, #1f1f1f));
+  --ig-editor-lno-fg: var(--vscode-editorLineNumber-foreground, #6e7681);
 
   /* IDEA 2025 Semantic Git File Colors (Dark defaults) */
   --ig-status-added: #6aab73;
@@ -55,28 +61,32 @@
   --ig-ref-bg: rgba(128, 128, 128, 0.16);
   --ig-ref-border: rgba(128, 128, 128, 0.34);
 
-  /* IDEA Diff Highlighting */
-  --ig-diff-add-bg: rgba(73, 156, 84, 0.19);
-  --ig-diff-add-word: rgba(73, 156, 84, 0.44);
-  --ig-diff-add-gutter: #499c54;
-  --ig-diff-del-bg: rgba(201, 79, 79, 0.19);
-  --ig-diff-del-word: rgba(201, 79, 79, 0.44);
-  --ig-diff-del-gutter: #c94f4f;
-  --ig-diff-mod-bg: rgba(56, 122, 224, 0.17);
-  --ig-diff-mod-word: rgba(56, 122, 224, 0.42);
-  --ig-diff-mod-gutter: #387ae0;
+  /* VS Code Theme-Aligned Diff Highlighting */
+  --ig-diff-add-bg: var(--vscode-diffEditor-insertedLineBackground, rgba(155, 185, 85, 0.16));
+  --ig-diff-add-word: var(--vscode-diffEditor-insertedTextBackground, rgba(155, 185, 85, 0.34));
+  --ig-diff-add-gutter: var(--vscode-editorGutter-addedBackground, #2ea043);
+  --ig-diff-del-bg: var(--vscode-diffEditor-removedLineBackground, rgba(255, 0, 0, 0.16));
+  --ig-diff-del-word: var(--vscode-diffEditor-removedTextBackground, rgba(255, 0, 0, 0.32));
+  --ig-diff-del-gutter: var(--vscode-editorGutter-deletedBackground, #f85149);
+  --ig-diff-mod-bg: rgba(56, 122, 224, 0.15);
+  --ig-diff-mod-word: rgba(56, 122, 224, 0.36);
+  --ig-diff-mod-gutter: var(--vscode-editorGutter-modifiedBackground, #0078d4);
+  --ig-diff-diagonal-fill: var(--vscode-diffEditor-diagonalFill, rgba(204, 204, 204, 0.14));
   --ig-diff-conflict-bg: rgba(247, 84, 100, 0.24);
   --ig-diff-conflict-gutter: #f75464;
 
-  /* Syntax Highlighting (Dark defaults) */
-  --ig-tok-keyword: #cf8e6d;
-  --ig-tok-string: #6aab73;
-  --ig-tok-number: #2aacb8;
-  --ig-tok-comment: #7a7e85;
-  --ig-tok-type: #c77dbb;
-  --ig-tok-fn: #56a8f5;
-  --ig-tok-prop: #bcbec4;
-  --ig-tok-tag: #d5b778;
+  /* Syntax Highlighting (VS Code Dark Modern defaults; overridden dynamically by active VS Code theme) */
+  --ig-tok-keyword: #569cd6;
+  --ig-tok-control: #c586c0;
+  --ig-tok-string: #ce9178;
+  --ig-tok-number: #b5cea8;
+  --ig-tok-comment: #6a9955;
+  --ig-tok-comment-style: normal;
+  --ig-tok-type: #4ec9b0;
+  --ig-tok-fn: #dcdcaa;
+  --ig-tok-variable: #9cdcfe;
+  --ig-tok-prop: #9cdcfe;
+  --ig-tok-tag: #569cd6;
 }
 
 body.vscode-light {
@@ -97,22 +107,26 @@ body.vscode-light {
   --ig-ref-bg: rgba(0, 0, 0, 0.05);
   --ig-ref-border: rgba(0, 0, 0, 0.16);
 
-  --ig-diff-add-bg: rgba(46, 160, 67, 0.14);
-  --ig-diff-add-word: rgba(46, 160, 67, 0.34);
-  --ig-diff-del-bg: rgba(207, 34, 46, 0.13);
-  --ig-diff-del-word: rgba(207, 34, 46, 0.32);
+  --ig-diff-add-bg: var(--vscode-diffEditor-insertedLineBackground, rgba(155, 185, 85, 0.2));
+  --ig-diff-add-word: var(--vscode-diffEditor-insertedTextBackground, rgba(155, 185, 85, 0.38));
+  --ig-diff-del-bg: var(--vscode-diffEditor-removedLineBackground, rgba(255, 0, 0, 0.14));
+  --ig-diff-del-word: var(--vscode-diffEditor-removedTextBackground, rgba(255, 0, 0, 0.28));
   --ig-diff-mod-bg: rgba(9, 105, 218, 0.11);
-  --ig-diff-mod-word: rgba(9, 105, 218, 0.28);
+  --ig-diff-mod-word: rgba(9, 105, 218, 0.26);
+  --ig-diff-diagonal-fill: var(--vscode-diffEditor-diagonalFill, rgba(34, 34, 34, 0.12));
   --ig-diff-conflict-bg: rgba(207, 34, 46, 0.18);
 
-  --ig-tok-keyword: #0033b3;
-  --ig-tok-string: #067d17;
-  --ig-tok-number: #1750eb;
-  --ig-tok-comment: #8c8c8c;
-  --ig-tok-type: #7a3e9d;
-  --ig-tok-fn: #00627a;
-  --ig-tok-prop: #24292f;
-  --ig-tok-tag: #0033b3;
+  --ig-tok-keyword: #0000ff;
+  --ig-tok-control: #af00db;
+  --ig-tok-string: #a31515;
+  --ig-tok-number: #098658;
+  --ig-tok-comment: #008000;
+  --ig-tok-comment-style: normal;
+  --ig-tok-type: #267f99;
+  --ig-tok-fn: #795e26;
+  --ig-tok-variable: #001080;
+  --ig-tok-prop: #001080;
+  --ig-tok-tag: #800000;
 }
 
 * {

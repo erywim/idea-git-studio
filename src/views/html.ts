@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import * as vscode from 'vscode';
+import { buildEditorThemeSnapshot } from '../services/editorTheme';
 
 export function buildWebviewHtml(
   webview: vscode.Webview,
@@ -14,6 +15,7 @@ export function buildWebviewHtml(
   const styleUri = webview.asWebviewUri(
     vscode.Uri.joinPath(extensionUri, 'dist', 'webview', `${entryName}.css`)
   );
+  const editorTheme = buildEditorThemeSnapshot();
 
   const csp = [
     `default-src 'none'`,
@@ -31,6 +33,7 @@ export function buildWebviewHtml(
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${escapeHtml(title)}</title>
   <link rel="stylesheet" href="${styleUri.toString()}" />
+  <style id="ig-vscode-editor-theme">${editorTheme.css}</style>
 </head>
 <body>
   <div id="root"></div>

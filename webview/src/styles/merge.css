@@ -47,7 +47,9 @@
   overflow: auto;
   font-family: var(--ig-font-mono);
   font-size: var(--ig-mono-size);
-  line-height: 20px;
+  line-height: var(--ig-diff-row-height, 21px);
+  font-variant-ligatures: var(--ig-editor-ligatures, none);
+  color: var(--ig-editor-fg);
 }
 
 .ig-merge-chunk {
@@ -85,7 +87,7 @@
 
 .ig-merge-code-line {
   display: flex;
-  min-height: 20px;
+  min-height: var(--ig-diff-row-height, 21px);
 }
 
 .ig-merge-gutter {

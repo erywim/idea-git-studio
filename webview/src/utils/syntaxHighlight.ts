@@ -3,6 +3,21 @@ export interface SyntaxToken {
   className?: string;
 }
 
+const CONTROL_KEYWORDS = new Set([
+  'import', 'export', 'from', 'return', 'if', 'else', 'elif', 'for', 'while', 'do',
+  'switch', 'case', 'default', 'break', 'continue', 'try', 'catch', 'except', 'finally',
+  'throw', 'raise', 'await', 'yield', 'range', 'defer', 'go', 'select', 'match', 'loop',
+  'when', 'with', 'pass', 'as', 'in', 'of',
+]);
+
+const BUILTIN_TYPES = new Set([
+  'string', 'number', 'boolean', 'bool', 'byte', 'rune', 'int', 'int8', 'int16', 'int32',
+  'int64', 'uint', 'uint8', 'uint16', 'uint32', 'uint64', 'uintptr', 'float', 'float32',
+  'float64', 'double', 'char', 'short', 'long', 'error', 'any', 'unknown', 'never', 'void',
+  'object', 'usize', 'isize', 'str', 'u8', 'u16', 'u32', 'u64', 'i8', 'i16', 'i32', 'i64',
+  'f32', 'f64',
+]);
+
 const KEYWORDS_BY_LANG: Record<string, Set<string>> = {
   typescript: new Set([
     'import', 'export', 'from', 'default', 'const', 'let', 'var', 'function', 'return',
@@ -23,7 +38,7 @@ const KEYWORDS_BY_LANG: Record<string, Set<string>> = {
     'record', 'extends', 'implements', 'static', 'final', 'abstract', 'void', 'return',
     'if', 'else', 'for', 'while', 'do', 'switch', 'case', 'default', 'break', 'continue',
     'try', 'catch', 'finally', 'throw', 'throws', 'new', 'this', 'super', 'null', 'true',
-    'false', 'boolean', 'int', 'long', 'double', 'float', 'char', 'byte', 'short', 'var',
+    'false', 'var',
   ]),
   kotlin: new Set([
     'package', 'import', 'fun', 'val', 'var', 'class', 'object', 'interface', 'data',
@@ -34,7 +49,7 @@ const KEYWORDS_BY_LANG: Record<string, Set<string>> = {
   go: new Set([
     'package', 'import', 'func', 'var', 'const', 'type', 'struct', 'interface', 'map',
     'chan', 'go', 'defer', 'return', 'if', 'else', 'for', 'range', 'switch', 'case',
-    'default', 'break', 'continue', 'select', 'nil', 'true', 'false', 'make', 'new',
+    'default', 'break', 'continue', 'select', 'nil', 'true', 'false', 'make', 'new', 'len', 'cap', 'append',
   ]),
   python: new Set([
     'import', 'from', 'as', 'def', 'class', 'return', 'yield', 'if', 'elif', 'else',
@@ -58,13 +73,13 @@ const KEYWORDS_BY_LANG: Record<string, Set<string>> = {
   cpp: new Set([
     'include', 'define', 'struct', 'class', 'namespace', 'using', 'template', 'typename',
     'public', 'private', 'protected', 'const', 'constexpr', 'static', 'virtual', 'override',
-    'void', 'int', 'long', 'double', 'float', 'bool', 'auto', 'return', 'if', 'else',
-    'for', 'while', 'switch', 'case', 'break', 'continue', 'nullptr', 'true', 'false',
+    'auto', 'return', 'if', 'else', 'for', 'while', 'switch', 'case', 'break', 'continue',
+    'nullptr', 'true', 'false',
   ]),
 };
 
 /**
- * Lightweight, fast single-line syntax tokenizer designed for diff & merge views.
+ * Lightweight, fast single-line syntax tokenizer aligned with VS Code TextMate scopes.
  * Zero external dependencies and safely handles arbitrarily long lines.
  */
 export function tokenizeSyntaxLine(line: string, language: string): SyntaxToken[] {
@@ -77,6 +92,7 @@ export function tokenizeSyntaxLine(line: string, language: string): SyntaxToken[
   const isHashComment = language === 'python' || language === 'shell' || language === 'yaml' || language === 'dockerfile';
   const isSql = language === 'sql';
   const isXml = language === 'html' || language === 'xml';
+  const isJson = language === 'json';
 
   const pattern = isXml
     ? /(<!--[\s\S]*?-->|<\/?[A-Za-z0-9_:-]+|\s+|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[A-Za-z0-9_-]+(?==)|.)/g
@@ -104,24 +120,30 @@ export function tokenizeSyntaxLine(line: string, language: string): SyntaxToken[
       (text.startsWith("'") && text.length >= 2) ||
       (text.startsWith('`') && text.length >= 2)
     ) {
-      className = 'tok-string';
+      if (isJson && /^\s*:/.test(line.slice(pattern.lastIndex))) {
+        className = 'tok-prop';
+      } else {
+        className = 'tok-string';
+      }
     } else if (/^(?:0x[0-9a-fA-F]+|\d+(?:\.\d+)?)$/.test(text)) {
       className = 'tok-number';
     } else if (isXml && text.startsWith('<')) {
       className = 'tok-tag';
-    } else if (language === 'json' && text.startsWith('"')) {
-      className = 'tok-string';
-    } else if (keywords) {
+    } else if (keywords && /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(text)) {
       const lookup = isSql ? text.toUpperCase() : text;
-      if (keywords.has(lookup)) {
+      const nextChar = line[pattern.lastIndex];
+      if (!isSql && CONTROL_KEYWORDS.has(text) && keywords.has(lookup)) {
+        className = 'tok-control';
+      } else if (keywords.has(lookup)) {
         className = 'tok-keyword';
+      } else if (!isSql && BUILTIN_TYPES.has(text)) {
+        className = 'tok-type';
+      } else if (nextChar === '(') {
+        className = 'tok-fn';
       } else if (/^[A-Z][A-Za-z0-9_]*$/.test(text) && text.length > 1) {
         className = 'tok-type';
-      } else if (
-        /^[a-z_$][A-Za-z0-9_$]*$/.test(text) &&
-        line[pattern.lastIndex] === '('
-      ) {
-        className = 'tok-fn';
+      } else if (!isSql) {
+        className = 'tok-variable';
       }
     }
 

@@ -24,6 +24,7 @@ import { getVsCodeApi } from '../../vscodeApi';
 import { ContextMenu, type ContextMenuEntry, type ContextMenuState } from '../common/ContextMenu';
 import { GlobalTooltip } from '../common/GlobalTooltip';
 import { SplitPane } from '../common/SplitPane';
+import { applyEditorThemeCss } from '../../utils/editorTheme';
 import { IdeaDiffView } from '../diff/IdeaDiffView';
 import {
   IconArrowDown,
@@ -285,6 +286,9 @@ export const GitPanelApp: React.FC = () => {
           break;
         case 'toast':
           showToast(msg.level, msg.message);
+          break;
+        case 'editorThemeUpdated':
+          applyEditorThemeCss(msg.css);
           break;
       }
     };
