@@ -1,0 +1,349 @@
+import React, { useRef, useState } from 'react';
+import type { ChangedFile, CommitDetails, UiPreferences } from '@protocol/messages';
+import type { ContextMenuEntry } from '../common/ContextMenu';
+import { FileTree } from '../common/FileTree';
+import { Popover } from '../common/Popover';
+import { SplitPane } from '../common/SplitPane';
+import {
+  IconCollapseAll,
+  IconCopy,
+  IconDiff,
+  IconExpandAll,
+  IconEye,
+  IconRefTag,
+  IconRevert,
+} from '../icons/IdeaIcons';
+
+interface CommitDetailsPaneProps {
+  details: CommitDetails | null;
+  selectedFile: ChangedFile | null;
+  preferences: UiPreferences;
+  onSelectFile: (file: ChangedFile, index: number) => void;
+  onOpenDiff: (file: ChangedFile, index: number) => void;
+  onOpenNativeDiff: (file: ChangedFile) => void;
+  onOpenFile: (path: string) => void;
+  onOpenRepoVersion: (hash: string, path: string) => void;
+  onShowFileHistory: (path: string) => void;
+  onToggleBlame: (path: string) => void;
+  onRevertFileChanges: (hash: string, path: string) => void;
+  onCherryPickFileChanges: (hash: string, path: string) => void;
+  onJumpToCommit: (hash: string) => void;
+  onCopyText: (text: string, label?: string) => void;
+  onUpdatePreferences: (patch: Partial<UiPreferences>) => void;
+  onOpenContextMenu: (x: number, y: number, items: ContextMenuEntry[]) => void;
+}
+
+const AVATAR_COLORS = ['#3574F0', '#57965C', '#E0861F', '#A571E6', '#3AA8B0', '#D1675A'];
+
+function avatarColor(name: string): string {
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) {
+    hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+  }
+  return AVATAR_COLORS[hash % AVATAR_COLORS.length];
+}
+
+export const CommitDetailsPane: React.FC<CommitDetailsPaneProps> = ({
+  details,
+  selectedFile,
+  preferences,
+  onSelectFile,
+  onOpenDiff,
+  onOpenNativeDiff,
+  onOpenFile,
+  onOpenRepoVersion,
+  onShowFileHistory,
+  onToggleBlame,
+  onRevertFileChanges,
+  onCherryPickFileChanges,
+  onJumpToCommit,
+  onCopyText,
+  onUpdatePreferences,
+  onOpenContextMenu,
+}) => {
+  const [expandSig, setExpandSig] = useState(0);
+  const [collapseSig, setCollapseSig] = useState(0);
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const viewBtnRef = useRef<HTMLButtonElement>(null);
+
+  const primaryHash = details?.commit.hash ?? '';
+
+  const openFileMenu = (e: React.MouseEvent, file: ChangedFile, index: number) => {
+    onOpenContextMenu(e.clientX, e.clientY, [
+      { id: 'diff', label: '显示差异 (IDEA Diff)', shortcut: '⌘D', onClick: () => onOpenDiff(file, index) },
+      { id: 'nativeDiff', label: '在 VS Code 原生 Diff 中打开', onClick: () => onOpenNativeDiff(file) },
+      { type: 'separator' },
+      { id: 'edit', label: '编辑源文件', onClick: () => onOpenFile(file.path) },
+      {
+        id: 'repoVer',
+        label: '打开仓库版本 (此提交)',
+        disabled: file.status === 'D',
+        onClick: () => onOpenRepoVersion(primaryHash, file.path),
+      },
+      { id: 'history', label: '显示文件历史', onClick: () => onShowFileHistory(file.path) },
+      { id: 'blame', label: '使用 Git Blame 注解', onClick: () => onToggleBlame(file.path) },
+      { type: 'separator' },
+      {
+        id: 'revertFile',
+        label: '还原所选更改 (到工作区)',
+        onClick: () => onRevertFileChanges(primaryHash, file.path),
+      },
+      {
+        id: 'cpFile',
+        label: '优选所选更改 (到工作区)',
+        onClick: () => onCherryPickFileChanges(primaryHash, file.path),
+      },
+      { type: 'separator' },
+      { id: 'copyPath', label: '复制相对路径', onClick: () => onCopyText(file.path, '文件路径') },
+      {
+        id: 'copyName',
+        label: '复制文件名',
+        onClick: () => onCopyText(file.path.split('/').pop() || file.path, '文件名'),
+      },
+    ]);
+  };
+
+  const filesPanel = (
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
+      {/* IDEA Changed Files Toolbar (matches IDEA 2025.3 screenshot!) */}
+      <div className="ig-details-toolbar">
+        <button
+          type="button"
+          className="ig-icon-btn"
+          disabled={!selectedFile}
+          title="显示差异 (双击文件)"
+          onClick={() => {
+            if (selectedFile && details) {
+              const idx = details.files.findIndex((f) => f.path === selectedFile.path);
+              onOpenDiff(selectedFile, Math.max(0, idx));
+            }
+          }}
+        >
+          <IconDiff />
+        </button>
+        <button
+          type="button"
+          className="ig-icon-btn"
+          disabled={!selectedFile || !primaryHash}
+          title="还原所选更改"
+          onClick={() => selectedFile && primaryHash && onRevertFileChanges(primaryHash, selectedFile.path)}
+        >
+          <IconRevert />
+        </button>
+        <button
+          ref={viewBtnRef}
+          type="button"
+          className={`ig-icon-btn${preferences.showDiffPreview ? ' active' : ''}`}
+          title="视图选项"
+          onClick={() => setViewMenuOpen((v) => !v)}
+        >
+          <IconEye />
+        </button>
+
+        {details && (
+          <span style={{ fontSize: 11, color: 'var(--ig-fg-muted)', marginLeft: 4 }}>
+            {details.multiCommitHashes
+              ? `${details.multiCommitHashes.length} 个提交 · `
+              : ''}
+            {details.files.length} 个文件
+            {(details.totalAdditions > 0 || details.totalDeletions > 0) && (
+              <>
+                {' '}
+                <span className="ig-stat-add">+{details.totalAdditions}</span>{' '}
+                <span className="ig-stat-del">-{details.totalDeletions}</span>
+              </>
+            )}
+          </span>
+        )}
+
+        <div style={{ flex: 1 }} />
+
+        <button
+          type="button"
+          className="ig-icon-btn"
+          disabled={!details || details.files.length === 0}
+          title="全部展开"
+          onClick={() => setExpandSig((n) => n + 1)}
+        >
+          <IconExpandAll />
+        </button>
+        <button
+          type="button"
+          className="ig-icon-btn"
+          disabled={!details || details.files.length === 0}
+          title="全部收起"
+          onClick={() => setCollapseSig((n) => n + 1)}
+        >
+          <IconCollapseAll />
+        </button>
+
+        <Popover
+          anchorEl={viewBtnRef.current}
+          open={viewMenuOpen}
+          onClose={() => setViewMenuOpen(false)}
+        >
+          <button
+            type="button"
+            className="ig-popover-item"
+            onClick={() => onUpdatePreferences({ groupFilesByDirectory: !preferences.groupFilesByDirectory })}
+          >
+            <span>{preferences.groupFilesByDirectory ? '✓' : ' '}</span>
+            <span>按目录分组</span>
+          </button>
+          <button
+            type="button"
+            className="ig-popover-item"
+            onClick={() =>
+              onUpdatePreferences({ compactMiddlePackages: !preferences.compactMiddlePackages })
+            }
+          >
+            <span>{preferences.compactMiddlePackages ? '✓' : ' '}</span>
+            <span>压缩空中间目录</span>
+          </button>
+          <div className="ig-ctx-sep" />
+          <button
+            type="button"
+            className="ig-popover-item"
+            onClick={() => onUpdatePreferences({ showDiffPreview: !preferences.showDiffPreview })}
+          >
+            <span>{preferences.showDiffPreview ? '✓' : ' '}</span>
+            <span>显示右侧差异预览</span>
+          </button>
+        </Popover>
+      </div>
+
+      {!details ? (
+        <div className="ig-empty-state">选择要查看更改的提交</div>
+      ) : (
+        <FileTree
+          files={details.files}
+          groupByDirectory={preferences.groupFilesByDirectory}
+          compactMiddlePackages={preferences.compactMiddlePackages}
+          selectedPath={selectedFile?.path}
+          onSelectFile={onSelectFile}
+          onDoubleClickFile={onOpenDiff}
+          onContextMenuFile={openFileMenu}
+          emptyText="此提交没有文件更改"
+          expandSignal={expandSig}
+          collapseSignal={collapseSig}
+        />
+      )}
+    </div>
+  );
+
+  const metaPanel = !details ? (
+    <div className="ig-empty-state">提交详细信息</div>
+  ) : (
+    <div className="ig-commit-meta">
+      <div className="ig-meta-subject">{details.commit.subject}</div>
+      {details.commit.body && <pre className="ig-meta-body">{details.commit.body}</pre>}
+
+      <div className="ig-meta-grid">
+        <span>哈希</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="ig-meta-hash-btn"
+            title="点击复制完整哈希"
+            onClick={() => onCopyText(details.commit.hash, '提交哈希')}
+          >
+            <span>{details.commit.shortHash}</span>
+            <IconCopy size={11} />
+          </button>
+          <span style={{ fontFamily: 'var(--ig-font-mono)', fontSize: 10.5, opacity: 0.7 }}>
+            {details.commit.hash.slice(0, 16)}…
+          </span>
+        </div>
+
+        <span>作者</span>
+        <div className="ig-meta-author-row">
+          <span className="ig-avatar" style={{ background: avatarColor(details.commit.authorName) }}>
+            {(details.commit.authorName[0] || '?').toUpperCase()}
+          </span>
+          <span>
+            {details.commit.authorName}
+            {details.commit.authorEmail ? ` <${details.commit.authorEmail}>` : ''}
+          </span>
+        </div>
+
+        <span>日期</span>
+        <span style={{ color: 'var(--ig-fg)' }}>{details.dateFull}</span>
+
+        {details.commit.committerName !== details.commit.authorName && (
+          <>
+            <span>提交者</span>
+            <span style={{ color: 'var(--ig-fg)' }}>
+              {details.commit.committerName} · {details.committerDateFull}
+            </span>
+          </>
+        )}
+
+        {details.commit.parents.length > 0 && (
+          <>
+            <span>父提交</span>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {details.commit.parents.map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  className="ig-meta-hash-btn"
+                  title={`跳转到父提交 ${p}`}
+                  onClick={() => onJumpToCommit(p)}
+                >
+                  {p.slice(0, 7)}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+
+        {details.containedInBranches.length > 0 && (
+          <>
+            <span>包含于</span>
+            <div className="ig-meta-branches">
+              {details.containedInBranches.slice(0, 12).map((br) => (
+                <span key={br} className="ig-ref-chip" title={br}>
+                  <IconRefTag
+                    size={10}
+                    color={br.includes('/') ? 'var(--ig-ref-remote)' : 'var(--ig-ref-local)'}
+                  />
+                  <span>{br}</span>
+                </span>
+              ))}
+              {details.containedInBranches.length > 12 && (
+                <span className="ig-ref-chip">+{details.containedInBranches.length - 12}</span>
+              )}
+            </div>
+          </>
+        )}
+
+        {details.containedInTags.length > 0 && (
+          <>
+            <span>标签</span>
+            <div className="ig-meta-branches">
+              {details.containedInTags.map((tag) => (
+                <span key={tag} className="ig-ref-chip">
+                  <IconRefTag size={10} color="var(--ig-ref-tag)" />
+                  <span>{tag}</span>
+                </span>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <SplitPane
+      direction="vertical"
+      initialSize={170}
+      sizeSecond
+      minFirst={90}
+      minSecond={80}
+      hideSecond={!preferences.showCommitDetails}
+      first={filesPanel}
+      second={metaPanel}
+    />
+  );
+};

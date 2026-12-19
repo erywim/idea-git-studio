@@ -6,6 +6,7 @@ interface SplitPaneProps {
   minFirst?: number;
   minSecond?: number;
   maxFirst?: number;
+  lockedFirstSize?: number;
   first: React.ReactNode;
   second: React.ReactNode;
   hideFirst?: boolean;
@@ -20,6 +21,7 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
   minFirst = 120,
   minSecond = 120,
   maxFirst,
+  lockedFirstSize,
   first,
   second,
   hideFirst = false,
@@ -75,6 +77,7 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
 
   const isH = direction === 'horizontal';
   const dimProp = isH ? 'width' : 'height';
+  const effectiveSize = lockedFirstSize ?? size;
 
   return (
     <div ref={containerRef} className={isH ? 'ig-split-h' : 'ig-split-v'}>
@@ -85,13 +88,13 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
               ? { flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }
               : sizeSecond
                 ? { flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }
-                : { [dimProp]: size, flexShrink: 0, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }
+                : { [dimProp]: effectiveSize, flexShrink: 0, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }
           }
         >
           {first}
         </div>
       )}
-      {!hideFirst && !hideSecond && (
+      {!hideFirst && !hideSecond && lockedFirstSize === undefined && (
         <div
           className={`${isH ? 'ig-resizer-h' : 'ig-resizer-v'}${dragging ? ' dragging' : ''}`}
           onMouseDown={onMouseDown}

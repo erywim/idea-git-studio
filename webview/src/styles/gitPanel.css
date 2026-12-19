@@ -1,0 +1,615 @@
+/* IntelliJ IDEA 2025.3 Git Tool Window Styles */
+
+.ig-git-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--ig-bg);
+}
+
+/* Top Tool Window Header & Tabs */
+.ig-tabs-bar {
+  display: flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 8px;
+  gap: 2px;
+  background: var(--ig-bg);
+  border-bottom: 1px solid var(--ig-border);
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.ig-window-title {
+  font-weight: 600;
+  font-size: 12px;
+  padding: 0 8px 0 2px;
+  color: var(--ig-fg);
+  flex-shrink: 0;
+}
+
+.ig-tab-list {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 100%;
+  overflow-x: auto;
+  min-width: 0;
+}
+
+.ig-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 29px;
+  padding: 0 10px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--ig-fg-muted);
+  font-size: 12px;
+  font-family: var(--ig-font-ui);
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ig-tab:hover {
+  color: var(--ig-fg);
+  background: var(--ig-hover);
+}
+
+.ig-tab.active {
+  color: var(--ig-fg);
+  font-weight: 500;
+  border-bottom-color: var(--ig-focus);
+}
+
+.ig-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  opacity: 0.65;
+}
+.ig-tab-close:hover {
+  opacity: 1;
+  background: var(--ig-hover);
+}
+
+/* Far-left 28px Vertical Action Toolbar (exact IDEA 2025.3) */
+.ig-branch-vbar {
+  width: 28px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 4px 0;
+  gap: 2px;
+  background: var(--ig-bg);
+  border-right: 1px solid var(--ig-border);
+  flex-shrink: 0;
+}
+
+.ig-vbar-sep {
+  width: 16px;
+  height: 1px;
+  background: var(--ig-border);
+  margin: 3px 0;
+}
+
+/* Branches Pane */
+.ig-branches-pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  background: var(--ig-bg);
+}
+
+.ig-pane-search {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--ig-border);
+  flex-shrink: 0;
+}
+
+.ig-pane-search input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--ig-fg);
+  font-size: 12px;
+  font-family: var(--ig-font-ui);
+}
+
+.ig-branch-tree {
+  flex: 1;
+  overflow: auto;
+  padding: 3px 0;
+  user-select: none;
+}
+
+.ig-branch-row {
+  display: flex;
+  align-items: center;
+  height: 22px;
+  padding-right: 8px;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.ig-branch-row:hover {
+  background: var(--ig-hover);
+}
+
+.ig-branch-row.selected {
+  background: var(--ig-selection);
+  color: var(--ig-selection-fg);
+}
+
+.ig-branch-row.current-branch {
+  font-weight: 600;
+}
+
+.ig-branch-group-label {
+  color: var(--ig-fg);
+  font-weight: 500;
+}
+
+.ig-branch-sync {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ig-ahead { color: var(--ig-status-added); }
+.ig-behind { color: var(--ig-status-modified); }
+
+.ig-branch-fav-btn {
+  opacity: 0;
+  margin-left: 2px;
+  padding: 0;
+  width: 16px;
+  height: 16px;
+  border: none;
+  background: transparent;
+  color: var(--ig-fg-muted);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.ig-branch-row:hover .ig-branch-fav-btn,
+.ig-branch-fav-btn.starred {
+  opacity: 1;
+}
+.ig-branch-fav-btn.starred {
+  color: var(--ig-ref-head);
+}
+
+/* Center Log Toolbar (exact IDEA 2025.3 filter row) */
+.ig-log-pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  background: var(--ig-bg);
+}
+
+.ig-log-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--ig-border);
+  flex-shrink: 0;
+  overflow-x: auto;
+}
+
+.ig-search-box {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  width: 195px;
+  min-width: 130px;
+  height: 22px;
+  padding: 0 4px 0 6px;
+  border-radius: 4px;
+  border: 1px solid var(--ig-input-border);
+  background: var(--ig-input-bg);
+  flex-shrink: 0;
+}
+
+.ig-search-box:focus-within {
+  border-color: var(--ig-focus);
+}
+
+.ig-search-box input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--ig-input-fg);
+  font-size: 12px;
+  font-family: var(--ig-font-ui);
+}
+
+.ig-search-toggle {
+  height: 17px;
+  min-width: 18px;
+  padding: 0 3px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--ig-fg-muted);
+  font-family: var(--ig-font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ig-search-toggle:hover {
+  background: var(--ig-hover);
+  color: var(--ig-fg);
+}
+
+.ig-search-toggle.active {
+  background: rgba(53, 116, 240, 0.28);
+  color: var(--ig-focus);
+}
+
+.ig-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ig-fg-muted);
+  font-size: 12px;
+  font-family: var(--ig-font-ui);
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ig-filter-chip:hover {
+  background: var(--ig-hover);
+  color: var(--ig-fg);
+}
+
+.ig-filter-chip.active {
+  background: rgba(53, 116, 240, 0.16);
+  border-color: rgba(53, 116, 240, 0.35);
+  color: var(--ig-fg);
+}
+
+/* Commit Table */
+.ig-log-header {
+  display: flex;
+  align-items: center;
+  height: 22px;
+  border-bottom: 1px solid var(--ig-border-subtle);
+  background: var(--ig-bg);
+  color: var(--ig-fg-muted);
+  font-size: 11px;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.ig-log-header-cell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 100%;
+  padding: 0 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ig-col-resize {
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: 5px;
+  cursor: col-resize;
+}
+
+.ig-commit-row {
+  display: flex;
+  align-items: center;
+  height: 24px;
+  padding-right: 4px;
+  cursor: pointer;
+  user-select: none;
+  font-size: 12px;
+}
+
+.ig-commit-row:hover {
+  background: var(--ig-hover);
+}
+
+.ig-commit-row.mine {
+  background: rgba(87, 150, 92, 0.06);
+}
+
+.ig-commit-row.selected {
+  background: var(--ig-selection);
+  color: var(--ig-selection-fg);
+}
+
+.ig-commit-row.selected .ig-commit-author,
+.ig-commit-row.selected .ig-commit-date,
+.ig-commit-row.selected .ig-commit-hash {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.ig-commit-main-cell {
+  flex: 1;
+  min-width: 140px;
+  display: flex;
+  align-items: center;
+  height: 100%;
+  overflow: hidden;
+  padding-right: 8px;
+}
+
+.ig-graph-cell {
+  display: flex;
+  align-items: center;
+  height: 24px;
+  flex-shrink: 0;
+  padding-left: 6px;
+}
+
+.ig-commit-subject {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 6px 0 4px;
+}
+
+.ig-commit-subject.head-subject {
+  font-weight: 600;
+}
+
+.ig-refs-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  max-width: 48%;
+  overflow: hidden;
+}
+
+.ig-ref-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: var(--ig-ref-bg);
+  border: 1px solid var(--ig-ref-border);
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ig-ref-chip.head {
+  border-color: rgba(229, 181, 103, 0.55);
+  font-weight: 500;
+}
+
+.ig-commit-author {
+  padding: 0 8px;
+  color: var(--ig-fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ig-commit-date {
+  padding: 0 8px;
+  color: var(--ig-fg-muted);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ig-commit-hash {
+  padding: 0 8px;
+  color: var(--ig-fg-muted);
+  font-family: var(--ig-font-mono);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.ig-load-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px;
+}
+
+/* Right Details Pane */
+.ig-details-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 30px;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--ig-border);
+  flex-shrink: 0;
+}
+
+.ig-commit-meta {
+  flex: 1;
+  overflow: auto;
+  padding: 10px 12px;
+  font-size: 12px;
+  background: var(--ig-bg);
+}
+
+.ig-meta-subject {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ig-fg);
+  margin-bottom: 4px;
+  word-break: break-word;
+}
+
+.ig-meta-body {
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--ig-fg);
+  margin: 0 0 10px 0;
+  font-family: var(--ig-font-ui);
+  line-height: 1.45;
+}
+
+.ig-meta-grid {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 10px;
+  font-size: 11.5px;
+  color: var(--ig-fg-muted);
+  align-items: baseline;
+}
+
+.ig-meta-hash-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  border: none;
+  background: var(--ig-hover);
+  color: var(--ig-focus);
+  font-family: var(--ig-font-mono);
+  font-size: 11px;
+  cursor: pointer;
+}
+.ig-meta-hash-btn:hover {
+  text-decoration: underline;
+}
+
+.ig-meta-author-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ig-fg);
+}
+
+.ig-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  font-size: 10px;
+  font-weight: 600;
+  color: #fff;
+  flex-shrink: 0;
+}
+
+.ig-meta-branches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+/* Console Tab */
+.ig-console-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--ig-editor-bg);
+}
+
+.ig-console-body {
+  flex: 1;
+  overflow: auto;
+  padding: 8px 12px;
+  font-family: var(--ig-font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.ig-console-entry {
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--ig-border-subtle);
+}
+
+.ig-console-cmd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ig-focus);
+  font-weight: 500;
+}
+
+.ig-console-out {
+  margin: 4px 0 0 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--ig-fg);
+}
+
+.ig-console-err {
+  margin: 4px 0 0 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--ig-status-conflict);
+}
+
+/* Interactive Rebase Table */
+.ig-rebase-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ig-rebase-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 4px;
+  background: var(--ig-surface);
+  border: 1px solid var(--ig-border);
+}
+
+.ig-rebase-row.dropped {
+  opacity: 0.45;
+  text-decoration: line-through;
+}
