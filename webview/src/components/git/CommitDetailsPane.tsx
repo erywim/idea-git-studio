@@ -19,7 +19,7 @@ interface CommitDetailsPaneProps {
   selectedFile: ChangedFile | null;
   preferences: UiPreferences;
   onSelectFile: (file: ChangedFile, index: number) => void;
-  onOpenDiff: (file: ChangedFile, index: number) => void;
+  onOpenDiff: (file: ChangedFile, index: number, preserveFocus?: boolean) => void;
   onOpenNativeDiff: (file: ChangedFile) => void;
   onOpenFile: (path: string) => void;
   onOpenRepoVersion: (hash: string, path: string) => void;
@@ -216,12 +216,18 @@ export const CommitDetailsPane: React.FC<CommitDetailsPaneProps> = ({
         <div className="ig-empty-state">选择要查看更改的提交</div>
       ) : (
         <FileTree
+          key={details.multiCommitHashes ? details.multiCommitHashes.join(',') : primaryHash}
           files={details.files}
           groupByDirectory={preferences.groupFilesByDirectory}
           compactMiddlePackages={preferences.compactMiddlePackages}
           selectedPath={selectedFile?.path}
           onSelectFile={onSelectFile}
-          onDoubleClickFile={onOpenDiff}
+          onClickFile={(file, idx) => {
+            if (!preferences.showDiffPreview) {
+              onOpenDiff(file, idx, true);
+            }
+          }}
+          onDoubleClickFile={(file, idx) => onOpenDiff(file, idx, false)}
           onContextMenuFile={openFileMenu}
           emptyText="此提交没有文件更改"
           expandSignal={expandSig}

@@ -606,8 +606,11 @@ export const CommitPanelApp: React.FC = () => {
                           checkedPaths={checkedPaths}
                           onToggleCheck={toggleCheck}
                           onSelectFile={(f) => setSelectedFile({ file: f, staged: false })}
+                          onClickFile={(f, idx) =>
+                            post({ type: 'openDiff', file: f, files: filesInCl, activeIndex: idx, staged: false, preserveFocus: true })
+                          }
                           onDoubleClickFile={(f, idx) =>
-                            post({ type: 'openDiff', file: f, files: filesInCl, activeIndex: idx, staged: false })
+                            post({ type: 'openDiff', file: f, files: filesInCl, activeIndex: idx, staged: false, preserveFocus: false })
                           }
                           onContextMenuFile={(e, f, idx) => openFileMenu(e, f, filesInCl, idx, false)}
                           expandSignal={expandSig}
@@ -652,6 +655,16 @@ export const CommitPanelApp: React.FC = () => {
                           checkedPaths={checkedPaths}
                           onToggleCheck={toggleCheck}
                           onSelectFile={(f) => setSelectedFile({ file: f, staged: false })}
+                          onClickFile={(f, idx) =>
+                            post({
+                              type: 'openDiff',
+                              file: f,
+                              files: status.untrackedFiles,
+                              activeIndex: idx,
+                              staged: false,
+                              preserveFocus: true,
+                            })
+                          }
                           onDoubleClickFile={(f, idx) =>
                             post({
                               type: 'openDiff',
@@ -659,6 +672,7 @@ export const CommitPanelApp: React.FC = () => {
                               files: status.untrackedFiles,
                               activeIndex: idx,
                               staged: false,
+                              preserveFocus: false,
                             })
                           }
                           onContextMenuFile={(e, f, idx) =>
@@ -701,8 +715,11 @@ export const CommitPanelApp: React.FC = () => {
                       groupByDirectory={groupByDir}
                       selectedPath={selectedFile?.staged ? selectedFile.file.path : undefined}
                       onSelectFile={(f) => setSelectedFile({ file: f, staged: true })}
+                      onClickFile={(f, idx) =>
+                        post({ type: 'openDiff', file: f, files: status.stagedFiles, activeIndex: idx, staged: true, preserveFocus: true })
+                      }
                       onDoubleClickFile={(f, idx) =>
-                        post({ type: 'openDiff', file: f, files: status.stagedFiles, activeIndex: idx, staged: true })
+                        post({ type: 'openDiff', file: f, files: status.stagedFiles, activeIndex: idx, staged: true, preserveFocus: false })
                       }
                       onContextMenuFile={(e, f, idx) => openFileMenu(e, f, status.stagedFiles, idx, true)}
                       renderFileActions={(f) => (
@@ -757,9 +774,13 @@ export const CommitPanelApp: React.FC = () => {
                       groupByDirectory={groupByDir}
                       selectedPath={selectedFile && !selectedFile.staged ? selectedFile.file.path : undefined}
                       onSelectFile={(f) => setSelectedFile({ file: f, staged: false })}
+                      onClickFile={(f, idx) => {
+                        const all = [...status.unstagedFiles, ...status.untrackedFiles];
+                        post({ type: 'openDiff', file: f, files: all, activeIndex: idx, staged: false, preserveFocus: true });
+                      }}
                       onDoubleClickFile={(f, idx) => {
                         const all = [...status.unstagedFiles, ...status.untrackedFiles];
-                        post({ type: 'openDiff', file: f, files: all, activeIndex: idx, staged: false });
+                        post({ type: 'openDiff', file: f, files: all, activeIndex: idx, staged: false, preserveFocus: false });
                       }}
                       onContextMenuFile={(e, f, idx) => {
                         const all = [...status.unstagedFiles, ...status.untrackedFiles];

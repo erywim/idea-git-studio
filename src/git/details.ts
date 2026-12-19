@@ -62,6 +62,7 @@ export function parseNameStatusAndNumstat(
   }
 
   const files: ChangedFile[] = [];
+  const seenPaths = new Set<string>();
   for (const rawLine of nameStatusOut.split(/\r?\n/)) {
     if (!rawLine.trim()) {
       continue;
@@ -73,6 +74,10 @@ export function parseNameStatusAndNumstat(
     if ((status === 'R' || status === 'C') && parts.length >= 3) {
       const oldPath = parts[1];
       const newPath = parts[2];
+      if (seenPaths.has(newPath)) {
+        continue;
+      }
+      seenPaths.add(newPath);
       const stat = stats.get(newPath) ?? stats.get(`${oldPath} => ${newPath}`);
       files.push({
         path: newPath,
@@ -82,6 +87,10 @@ export function parseNameStatusAndNumstat(
       });
     } else if (parts.length >= 2) {
       const filePath = parts[1];
+      if (seenPaths.has(filePath)) {
+        continue;
+      }
+      seenPaths.add(filePath);
       const stat = stats.get(filePath);
       files.push({
         path: filePath,
@@ -121,13 +130,14 @@ export async function loadCommitDetails(
 
   let files: ChangedFile[] = [];
   if (hashes.length === 1) {
+    const baseRef = commit.parents[0] || '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
     const [nsRes, numRes] = await Promise.all([
-      cli.exec(['diff-tree', '-m', '--first-parent', '--no-commit-id', '--name-status', '-r', '-M', '--root', primaryHash], {
+      cli.exec(['diff', '--name-status', '-M', baseRef, primaryHash], {
         cwd: repoRoot,
         silent: true,
         allowNonZero: true,
       }),
-      cli.exec(['diff-tree', '-m', '--first-parent', '--no-commit-id', '--numstat', '-r', '-M', '--root', primaryHash], {
+      cli.exec(['diff', '--numstat', '-M', baseRef, primaryHash], {
         cwd: repoRoot,
         silent: true,
         allowNonZero: true,

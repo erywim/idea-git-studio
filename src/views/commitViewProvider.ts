@@ -319,6 +319,7 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
             files: msg.files,
             activeIndex: msg.activeIndex,
             title: msg.staged ? '暂存区差异' : '本地更改差异',
+            preserveFocus: msg.preserveFocus,
           });
           break;
         }

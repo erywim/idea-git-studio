@@ -361,7 +361,7 @@ export type GitPanelToExtMessage =
   | { type: 'loadLog'; tabId: string; filter: LogFilter; limit: number; append?: boolean }
   | { type: 'loadCommitDetails'; tabId: string; hashes: string[] }
   | { type: 'loadEmbeddedDiff'; tabId: string; source: DiffSource; file: ChangedFile; whitespaceMode: DiffWhitespaceMode }
-  | { type: 'openDiffPanel'; source: DiffSource; files: ChangedFile[]; activeIndex: number; title: string; whitespaceMode?: DiffWhitespaceMode }
+  | { type: 'openDiffPanel'; source: DiffSource; files: ChangedFile[]; activeIndex: number; title: string; whitespaceMode?: DiffWhitespaceMode; preserveFocus?: boolean }
   | { type: 'openNativeDiff'; source: DiffSource; file: ChangedFile }
   | { type: 'openFile'; path: string }
   | { type: 'openRepoVersion'; hash: string; path: string }
@@ -424,7 +424,7 @@ export type CommitPanelToExtMessage =
   | { type: 'rollbackFiles'; paths: string[] }
   | { type: 'deleteUntracked'; paths: string[] }
   | { type: 'commit'; message: string; paths: string[]; amend: boolean; signOff: boolean; andPush: boolean; useStaging: boolean }
-  | { type: 'openDiff'; file: ChangedFile; files: ChangedFile[]; activeIndex: number; staged: boolean }
+  | { type: 'openDiff'; file: ChangedFile; files: ChangedFile[]; activeIndex: number; staged: boolean; preserveFocus?: boolean }
   | { type: 'openNativeDiff'; file: ChangedFile; staged: boolean }
   | { type: 'loadEmbeddedDiff'; file: ChangedFile; staged: boolean; whitespaceMode: DiffWhitespaceMode }
   | { type: 'openFile'; path: string }

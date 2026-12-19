@@ -757,7 +757,7 @@ export const GitPanelApp: React.FC = () => {
                     [activeTab.id]: { ...(prev[activeTab.id] ?? emptyTabData()), selectedFile: file },
                   }))
                 }
-                onOpenDiff={(_file, idx) => {
+                onOpenDiff={(_file, idx, preserveFocus) => {
                   if (!commitSource || !tabData.details) {
                     return;
                   }
@@ -767,6 +767,7 @@ export const GitPanelApp: React.FC = () => {
                     files: tabData.details.files,
                     activeIndex: idx,
                     title: `${tabData.details.commit.shortHash}: ${tabData.details.commit.subject}`,
+                    preserveFocus,
                   });
                 }}
                 onOpenNativeDiff={(file) => {

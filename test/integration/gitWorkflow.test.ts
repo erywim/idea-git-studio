@@ -186,11 +186,17 @@ describe('Real Git Repository Integration Workflows', () => {
     entries[1].newMessage = 'feat: reworded via interactive rebase';
 
     await ops.executeInteractiveRebase(repoRoot, baseSnap.repo.headHash, entries);
-    const logAfter = await loadCommitLog(cli, repoRoot, DEFAULT_LOG_FILTER, 10, {
-      headHash: '',
-      remoteNames: new Set(),
-      locale: 'zh-CN',
-    });
+    const logAfter = await loadCommitLog(
+      cli,
+      repoRoot,
+      { ...DEFAULT_LOG_FILTER, branchPreset: 'head' },
+      10,
+      {
+        headHash: '',
+        remoteNames: new Set(),
+        locale: 'zh-CN',
+      }
+    );
     assert.equal(logAfter.rows[0].subject, 'feat: reworded via interactive rebase');
   });
 });

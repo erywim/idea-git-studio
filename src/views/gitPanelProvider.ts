@@ -296,6 +296,7 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
             activeIndex: msg.activeIndex,
             title: msg.title,
             whitespaceMode: msg.whitespaceMode,
+            preserveFocus: msg.preserveFocus,
           });
           break;
         }

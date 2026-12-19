@@ -48,6 +48,7 @@ export class DiffPanelManager implements vscode.Disposable {
     activeIndex: number;
     title: string;
     whitespaceMode?: DiffWhitespaceMode;
+    preserveFocus?: boolean;
   }): Promise<void> {
     const repo = this.repoManager.getRepoById(params.source.repoId) ?? this.repoManager.getActiveRepo();
     if (!repo || params.files.length === 0) {
@@ -69,13 +70,14 @@ export class DiffPanelManager implements vscode.Disposable {
 
     const activeFile = params.files[safeIndex];
     const tabTitle = `差异: ${path.basename(activeFile.path)}`;
+    const preserveFocus = Boolean(params.preserveFocus);
 
     if (!this.panel) {
       this.panelReady = false;
       this.panel = vscode.window.createWebviewPanel(
         'ideaGit.diffViewer',
         tabTitle,
-        vscode.ViewColumn.Active,
+        { viewColumn: vscode.ViewColumn.Active, preserveFocus },
         {
           enableScripts: true,
           retainContextWhenHidden: true,
@@ -100,7 +102,7 @@ export class DiffPanelManager implements vscode.Disposable {
       });
     } else {
       this.panel.title = tabTitle;
-      this.panel.reveal(vscode.ViewColumn.Active);
+      this.panel.reveal(vscode.ViewColumn.Active, preserveFocus);
     }
 
     if (this.panelReady) {

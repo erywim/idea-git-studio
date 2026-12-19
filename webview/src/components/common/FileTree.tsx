@@ -12,6 +12,7 @@ interface FileTreeProps {
   checkedPaths?: Set<string>;
   onToggleCheck?: (paths: string[], checked: boolean) => void;
   onSelectFile: (file: ChangedFile, index: number) => void;
+  onClickFile?: (file: ChangedFile, index: number) => void;
   onDoubleClickFile?: (file: ChangedFile, index: number) => void;
   onContextMenuFile?: (e: React.MouseEvent, file: ChangedFile, index: number) => void;
   renderFileActions?: (file: ChangedFile, index: number) => React.ReactNode;
@@ -29,6 +30,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
   checkedPaths,
   onToggleCheck,
   onSelectFile,
+  onClickFile,
   onDoubleClickFile,
   onContextMenuFile,
   renderFileActions,
@@ -134,7 +136,10 @@ export const FileTree: React.FC<FileTreeProps> = ({
         className={`ig-tree-row${isSelected ? ' selected' : ''}`}
         style={{ paddingLeft: indent + (groupByDirectory ? 14 : 4) }}
         title={file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}
-        onClick={() => onSelectFile(file, idx)}
+        onClick={() => {
+          onSelectFile(file, idx);
+          onClickFile?.(file, idx);
+        }}
         onDoubleClick={() => onDoubleClickFile?.(file, idx)}
         onContextMenu={(e) => {
           if (onContextMenuFile) {

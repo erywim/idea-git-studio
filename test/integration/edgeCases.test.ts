@@ -131,4 +131,38 @@ describe('Edge Cases: Empty Repo, Detached HEAD, Binary Diff, Single-Hunk Revert
     await ops.deleteBranch(localRepo, 'origin/feature/demo', 'remote');
     assert.equal(await ops.hasRemoteTrackingBranch(localRepo, 'origin/feature/demo'), false);
   });
+
+  it('returns deduplicated first-parent changed files on merge commits modifying the same file on both sides', async () => {
+    const repo = path.join(tmpDir, 'merge-dedup');
+    await fs.mkdir(repo, { recursive: true });
+    await cli.exec(['init', '-b', 'main'], { cwd: repo });
+    await cli.exec(['config', 'user.name', 'Merge Tester'], { cwd: repo });
+    await cli.exec(['config', 'user.email', 'merge@test.com'], { cwd: repo });
+
+    await fs.writeFile(path.join(repo, 'shared.go'), 'line1\nline2\nline3\nline4\nline5\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: repo });
+    await cli.exec(['commit', '-m', 'base'], { cwd: repo });
+
+    await cli.exec(['checkout', '-b', 'feat'], { cwd: repo });
+    await fs.writeFile(path.join(repo, 'shared.go'), 'line1\nline2\nline3\nline4\nline5-feat\n', 'utf8');
+    await fs.writeFile(path.join(repo, 'only-feat.go'), 'package feat\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: repo });
+    await cli.exec(['commit', '-m', 'feat change'], { cwd: repo });
+
+    await cli.exec(['checkout', 'main'], { cwd: repo });
+    await fs.writeFile(path.join(repo, 'shared.go'), 'line1-main\nline2\nline3\nline4\nline5\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: repo });
+    await cli.exec(['commit', '-m', 'main change'], { cwd: repo });
+
+    await cli.exec(['merge', '--no-ff', 'feat', '-m', 'Merge feat into main'], { cwd: repo });
+    const mergeSnap = await loadRefsSnapshot(cli, 'm', repo, [], []);
+    const details = await loadCommitDetails(cli, repo, [mergeSnap.repo.headHash], new Set());
+    assert.ok(details);
+
+    const paths = details.files.map((f) => f.path);
+    const uniquePaths = new Set(paths);
+    assert.equal(paths.length, uniquePaths.size, `duplicate file paths in merge commit: ${paths.join(', ')}`);
+    assert.ok(uniquePaths.has('shared.go'));
+    assert.ok(uniquePaths.has('only-feat.go'));
+  });
 });
