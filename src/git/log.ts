@@ -193,7 +193,7 @@ export function buildLogArgs(filter: LogFilter, limit: number): string[] {
         break;
       case 'all':
       default:
-        args.push('--exclude=refs/stash', '--all');
+        args.push('--branches', '--remotes', '--tags', 'HEAD');
         break;
     }
   }
@@ -414,7 +414,7 @@ export async function loadFileHistory(
 }
 
 export async function loadDistinctAuthors(cli: GitCli, repoRoot: string): Promise<string[]> {
-  const res = await cli.exec(['log', '--all', '--max-count=1000', '--format=%an'], {
+  const res = await cli.exec(['log', '--branches', '--remotes', '--tags', 'HEAD', '--max-count=1000', '--format=%an'], {
     cwd: repoRoot,
     silent: true,
     allowNonZero: true,

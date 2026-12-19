@@ -1,7 +1,52 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import type { BranchInfo } from '../../src/protocol/messages';
+import { buildBranchTree } from '../../webview/src/utils/branchTree';
 import { buildFileTree, collectFilePaths, collectFolderIds } from '../../webview/src/utils/fileTree';
 import { tokenizeSyntaxLine } from '../../webview/src/utils/syntaxHighlight';
+
+describe('branchTree ordering', () => {
+  const mkBranch = (name: string, isCurrent = false, isFavorite = false): BranchInfo => ({
+    name,
+    fullName: `refs/heads/${name}`,
+    type: 'local',
+    isCurrent,
+    isFavorite,
+    isRecent: false,
+    ahead: 0,
+    behind: 0,
+    hash: 'abc1234',
+  });
+
+  it('pins the current branch at position 0 above all folders in directory-grouped mode', () => {
+    const branches = [
+      mkBranch('backup/old'),
+      mkBranch('feat/alpha'),
+      mkBranch('main', true),
+      mkBranch('test'),
+    ];
+    const tree = buildBranchTree(branches, true, 'local');
+    assert.equal(tree[0].kind, 'branch');
+    assert.equal(tree[0].label, 'main');
+    assert.equal(tree[1].kind, 'folder');
+    assert.equal(tree[1].label, 'backup');
+  });
+
+  it('pins a slash-nested current branch at position 0 in both grouped and flat modes', () => {
+    const branches = [
+      mkBranch('alpha'),
+      mkBranch('feat/sub/current-work', true),
+      mkBranch('feat/other'),
+      mkBranch('main'),
+    ];
+    const grouped = buildBranchTree(branches, true, 'local');
+    assert.equal(grouped[0].kind, 'branch');
+    assert.equal(grouped[0].label, 'feat/sub/current-work');
+
+    const flat = buildBranchTree(branches, false, 'local');
+    assert.equal(flat[0].label, 'feat/sub/current-work');
+  });
+});
 
 describe('fileTree utility', () => {
   const sample = [
