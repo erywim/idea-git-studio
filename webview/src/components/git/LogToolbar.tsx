@@ -522,7 +522,10 @@ export const LogToolbar: React.FC<LogToolbarProps> = ({
         <button
           type="button"
           className="ig-popover-item"
-          onClick={() => onUpdatePreferences({ showDiffPreview: !preferences.showDiffPreview })}
+          onClick={() => {
+            onUpdatePreferences({ showDiffPreview: !preferences.showDiffPreview });
+            setOpenMenu(null);
+          }}
         >
           <span>{preferences.showDiffPreview ? '✓' : ' '}</span>
           <span>显示差异预览窗格</span>

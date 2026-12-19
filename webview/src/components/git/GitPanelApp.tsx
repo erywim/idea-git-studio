@@ -795,8 +795,8 @@ export const GitPanelApp: React.FC = () => {
             const rightRegion = prefs.showDiffPreview ? (
               <SplitPane
                 direction="horizontal"
-                initialSize={300}
-                minFirst={220}
+                initialSize={260}
+                minFirst={200}
                 minSecond={280}
                 first={detailsSection}
                 second={

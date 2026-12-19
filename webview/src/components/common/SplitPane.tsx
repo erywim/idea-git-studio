@@ -34,6 +34,10 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
   const startPosRef = useRef(0);
   const startSizeRef = useRef(initialSize);
 
+  useEffect(() => {
+    setSize(initialSize);
+  }, [initialSize]);
+
   const onMouseDown = useCallback(
     (e: React.MouseEvent) => {
       e.preventDefault();

@@ -87,11 +87,6 @@
 /* Side-by-Side Grid */
 .ig-diff-sbs-container {
   position: relative;
-  min-width: 100%;
-  width: max-content;
-}
-
-.ig-diff-sbs-container.wrap {
   width: 100%;
 }
 
@@ -114,6 +109,7 @@
   display: flex;
   align-items: stretch;
   min-width: 0;
+  overflow: hidden;
 }
 
 .ig-diff-lno {
@@ -134,12 +130,16 @@
   white-space: pre;
   tab-size: 4;
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .ig-diff-sbs-container.wrap .ig-diff-code,
 .ig-diff-unified.wrap .ig-diff-code {
   white-space: pre-wrap;
   word-break: break-all;
+  overflow: visible;
+  text-overflow: clip;
 }
 
 .ig-diff-cell.added {
