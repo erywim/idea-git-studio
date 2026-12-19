@@ -39,48 +39,6 @@
   min-width: 0;
 }
 
-.ig-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 29px;
-  padding: 0 10px;
-  border: none;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  color: var(--ig-fg-muted);
-  font-size: 12px;
-  font-family: var(--ig-font-ui);
-  cursor: pointer;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.ig-tab:hover {
-  color: var(--ig-fg);
-  background: var(--ig-hover);
-}
-
-.ig-tab.active {
-  color: var(--ig-fg);
-  font-weight: 500;
-  border-bottom-color: var(--ig-focus);
-}
-
-.ig-tab-close {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  border-radius: 3px;
-  opacity: 0.65;
-}
-.ig-tab-close:hover {
-  opacity: 1;
-  background: var(--ig-hover);
-}
-
 /* Far-left 28px Vertical Action Toolbar (exact IDEA 2025.3) */
 .ig-branch-vbar {
   width: 28px;
@@ -361,7 +319,8 @@
 .ig-commit-row.selected .ig-commit-author,
 .ig-commit-row.selected .ig-commit-date,
 .ig-commit-row.selected .ig-commit-hash {
-  color: rgba(255, 255, 255, 0.85);
+  color: var(--ig-selection-fg);
+  opacity: 0.85;
 }
 
 .ig-commit-main-cell {

@@ -193,7 +193,7 @@ export function buildLogArgs(filter: LogFilter, limit: number): string[] {
         break;
       case 'all':
       default:
-        args.push('--all');
+        args.push('--exclude=refs/stash', '--all');
         break;
     }
   }

@@ -122,12 +122,12 @@ export async function loadCommitDetails(
   let files: ChangedFile[] = [];
   if (hashes.length === 1) {
     const [nsRes, numRes] = await Promise.all([
-      cli.exec(['diff-tree', '--no-commit-id', '--name-status', '-r', '-M', '--root', primaryHash], {
+      cli.exec(['diff-tree', '-m', '--first-parent', '--no-commit-id', '--name-status', '-r', '-M', '--root', primaryHash], {
         cwd: repoRoot,
         silent: true,
         allowNonZero: true,
       }),
-      cli.exec(['diff-tree', '--no-commit-id', '--numstat', '-r', '-M', '--root', primaryHash], {
+      cli.exec(['diff-tree', '-m', '--first-parent', '--no-commit-id', '--numstat', '-r', '-M', '--root', primaryHash], {
         cwd: repoRoot,
         silent: true,
         allowNonZero: true,

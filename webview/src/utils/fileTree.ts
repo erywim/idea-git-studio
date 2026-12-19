@@ -1,4 +1,4 @@
-import type { ChangedFile } from '@protocol/messages';
+import type { ChangedFile } from '../../../src/protocol/messages';
 
 export interface FileTreeNode {
   id: string;

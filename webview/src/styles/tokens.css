@@ -1,4 +1,6 @@
 :root {
+  color-scheme: dark;
+  accent-color: var(--vscode-focusBorder, #3574f0);
   --ig-bg: var(--vscode-panel-background, var(--vscode-editor-background, #1e1f22));
   --ig-surface: var(--vscode-sideBar-background, #2b2d30);
   --ig-editor-bg: var(--vscode-editor-background, #1e1f22);
@@ -78,6 +80,7 @@
 }
 
 body.vscode-light {
+  color-scheme: light;
   --ig-border-subtle: rgba(0, 0, 0, 0.08);
   --ig-status-added: #067d17;
   --ig-status-modified: #0033b3;

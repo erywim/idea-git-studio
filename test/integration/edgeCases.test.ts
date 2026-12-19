@@ -1,0 +1,134 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import { GitCli } from '../../src/git/cli';
+import { loadCommitDetails, loadFileDiff } from '../../src/git/details';
+import { loadCommitLog } from '../../src/git/log';
+import { GitOperations } from '../../src/git/operations';
+import { loadRefsSnapshot } from '../../src/git/refs';
+import { DEFAULT_LOG_FILTER } from '../../src/protocol/messages';
+
+describe('Edge Cases: Empty Repo, Detached HEAD, Binary Diff, Single-Hunk Revert, Remote Branch Ops', () => {
+  let tmpDir: string;
+  const cli = new GitCli();
+  const ops = new GitOperations(cli);
+
+  before(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'idea-git-edge-'));
+  });
+
+  after(async () => {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  it('gracefully handles an empty Git repository with zero commits', async () => {
+    const emptyRepo = path.join(tmpDir, 'empty');
+    await fs.mkdir(emptyRepo, { recursive: true });
+    await cli.exec(['init', '-b', 'main'], { cwd: emptyRepo });
+
+    const snap = await loadRefsSnapshot(cli, 'empty', emptyRepo, [], []);
+    assert.equal(snap.repo.headHash, '');
+    assert.equal(snap.branches.length, 0);
+
+    const log = await loadCommitLog(cli, emptyRepo, DEFAULT_LOG_FILTER, 100, {
+      headHash: '',
+      remoteNames: new Set(),
+      locale: 'zh-CN',
+    });
+    assert.equal(log.rows.length, 0);
+    assert.equal(log.hasMore, false);
+  });
+
+  it('handles detached HEAD, binary diff detection, and single-hunk working tree revert', async () => {
+    const repo = path.join(tmpDir, 'work');
+    await fs.mkdir(repo, { recursive: true });
+    await cli.exec(['init', '-b', 'main'], { cwd: repo });
+    await cli.exec(['config', 'user.name', 'Edge Tester'], { cwd: repo });
+    await cli.exec(['config', 'user.email', 'edge@test.com'], { cwd: repo });
+
+    const initialLines = Array.from({ length: 14 }, (_, i) => `line ${i + 1}`).join('\n') + '\n';
+    await fs.writeFile(path.join(repo, 'multi.ts'), initialLines, 'utf8');
+    await fs.writeFile(path.join(repo, 'img.bin'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]));
+    await cli.exec(['add', '.'], { cwd: repo });
+    await cli.exec(['commit', '-m', 'init binary and multi'], { cwd: repo });
+
+    const snap1 = await loadRefsSnapshot(cli, 'w', repo, [], []);
+    const c1 = snap1.repo.headHash;
+
+    // Modify two separate hunks in multi.ts
+    const modifiedLines = initialLines
+      .replace('line 2', 'line 2 MODIFIED')
+      .replace('line 13', 'line 13 MODIFIED');
+    await fs.writeFile(path.join(repo, 'multi.ts'), modifiedLines, 'utf8');
+
+    const diffBefore = await loadFileDiff(
+      cli,
+      repo,
+      { kind: 'working', repoId: 'w', staged: false },
+      { path: 'multi.ts', status: 'M' }
+    );
+    assert.equal(diffBefore.hunks.length, 2);
+
+    // Revert ONLY the first hunk!
+    await ops.applyWorkingHunkAction(repo, 'multi.ts', diffBefore.hunks[0], 'revert', false);
+    const afterText = await fs.readFile(path.join(repo, 'multi.ts'), 'utf8');
+    assert.ok(afterText.includes('line 2\n'));
+    assert.ok(afterText.includes('line 13 MODIFIED'));
+
+    // Check binary diff detection
+    const details = await loadCommitDetails(cli, repo, [c1], new Set());
+    const binFile = details!.files.find((f) => f.path === 'img.bin')!;
+    const binDiff = await loadFileDiff(
+      cli,
+      repo,
+      { kind: 'commit', repoId: 'w', hashes: [c1] },
+      binFile
+    );
+    assert.equal(binDiff.isBinary, true);
+
+    // Check detached HEAD
+    await ops.rollbackFiles(repo, ['multi.ts']);
+    await ops.checkoutRevision(repo, c1);
+    const detachedSnap = await loadRefsSnapshot(cli, 'w', repo, [], []);
+    assert.equal(detachedSnap.repo.isDetached, true);
+  });
+
+  it('creates branch from remote with --no-track and cleanly deletes remote branch + prunes ref', async () => {
+    const bareRemote = path.join(tmpDir, 'remote.git');
+    const localRepo = path.join(tmpDir, 'local-remote-test');
+    await cli.exec(['init', '--bare', bareRemote], { cwd: tmpDir });
+    await cli.exec(['clone', bareRemote, localRepo], { cwd: tmpDir });
+    await cli.exec(['config', 'user.name', 'Remote Tester'], { cwd: localRepo });
+    await cli.exec(['config', 'user.email', 'remote@test.com'], { cwd: localRepo });
+
+    await fs.writeFile(path.join(localRepo, 'a.txt'), 'hello\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: localRepo });
+    await cli.exec(['commit', '-m', 'init'], { cwd: localRepo });
+    await cli.exec(['branch', '-M', 'main'], { cwd: localRepo });
+    await ops.push(localRepo, { remoteName: 'origin', localBranch: 'main', setUpstream: true });
+
+    // Create & push a remote feature branch
+    await ops.createBranch(localRepo, { name: 'feature/demo', baseRef: 'main', checkout: true });
+    await ops.push(localRepo, { remoteName: 'origin', localBranch: 'feature/demo', setUpstream: true });
+    await ops.checkoutBranch(localRepo, 'main', 'local');
+
+    // Create a new local branch from origin/feature/demo -> must NOT track origin/feature/demo!
+    await ops.createBranch(localRepo, {
+      name: 'my-local-copy',
+      baseRef: 'origin/feature/demo',
+      checkout: true,
+      fromRemote: true,
+    });
+    const upstreamCheck = await cli.exec(
+      ['rev-parse', '--abbrev-ref', '--symbolic-full-name', 'my-local-copy@{u}'],
+      { cwd: localRepo, silent: true, allowNonZero: true }
+    );
+    assert.notEqual(upstreamCheck.exitCode, 0);
+
+    // Delete remote branch and verify local tracking ref is also gone
+    await ops.deleteBranch(localRepo, 'origin/feature/demo', 'remote');
+    assert.equal(await ops.hasRemoteTrackingBranch(localRepo, 'origin/feature/demo'), false);
+  });
+});
