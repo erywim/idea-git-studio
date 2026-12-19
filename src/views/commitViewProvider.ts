@@ -20,6 +20,7 @@ import { openNativeVscodeDiff } from './revisionContentProvider';
 
 export interface CommitViewHostHooks {
   onMutated: () => Promise<void>;
+  onBecomeVisible?: () => void;
   buildOpCallbacks: (repoRoot: string) => OperationCallbacks;
 }
 
@@ -29,6 +30,7 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
   private view: vscode.WebviewView | undefined;
   private isReady = false;
   private pendingPrefill: string | undefined;
+  private lastAutoOpenAt = 0;
 
   constructor(
     private readonly extensionUri: vscode.Uri,
@@ -61,10 +63,34 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
       void this.handleMessage(msg);
     });
 
+    webviewView.onDidChangeVisibility(() => {
+      if (webviewView.visible) {
+        this.notifyVisible();
+      }
+    });
+
     webviewView.onDidDispose(() => {
       this.view = undefined;
       this.isReady = false;
     });
+
+    if (webviewView.visible) {
+      this.notifyVisible();
+    }
+  }
+
+  private notifyVisible(): void {
+    const now = Date.now();
+    if (now - this.lastAutoOpenAt < 250) {
+      return;
+    }
+    this.lastAutoOpenAt = now;
+    const autoOpen = vscode.workspace
+      .getConfiguration('ideaGit')
+      .get<boolean>('autoOpenGitPanel', true);
+    if (autoOpen) {
+      this.hooks.onBecomeVisible?.();
+    }
   }
 
   async reveal(): Promise<void> {

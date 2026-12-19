@@ -114,7 +114,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     stateService,
     diffManager,
     mergeManager,
-    { onMutated: refreshAllViews, buildOpCallbacks }
+    {
+      onMutated: refreshAllViews,
+      onBecomeVisible: () => {
+        void gitPanelProvider?.reveal();
+      },
+      buildOpCallbacks,
+    }
   );
 
   gitPanelProvider = new GitPanelProvider(

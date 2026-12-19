@@ -364,6 +364,11 @@
           "type": "boolean",
           "default": false,
           "description": "在 Git 日志面板右侧显示内嵌差异预览窗格。"
+        },
+        "ideaGit.autoOpenGitPanel": {
+          "type": "boolean",
+          "default": true,
+          "description": "点击左侧 IDEA Git 活动栏图标时自动弹出底部 Git 操作台。"
         }
       }
     }
