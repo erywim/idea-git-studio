@@ -120,16 +120,17 @@ export function computeCommitGraph(
         (lane) => lane !== null && lane.expectedHash === firstParent
       );
 
-      if (existingFirstParentCol !== -1) {
-        // First parent already has an active lane; curve into it
+      if (existingFirstParentCol !== -1 && existingFirstParentCol < commitCol) {
+        // First parent already has an active lane further left; curve cleanly into it
         outgoingEdges.push({
           fromColumn: commitCol,
           toColumn: existingFirstParentCol,
           colorIndex: commitColor,
-          kind: existingFirstParentCol === commitCol ? 'pass' : 'branch',
+          kind: 'branch',
         });
       } else {
-        // Continue straight down in commitCol with same color
+        // Keep primary spine straight down in commitCol (any rightward lane expecting
+        // the same parent will converge cleanly onto commitCol when that parent row arrives)
         nextLanes[commitCol] = {
           expectedHash: firstParent,
           colorIndex: commitColor,

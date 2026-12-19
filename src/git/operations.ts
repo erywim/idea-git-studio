@@ -919,7 +919,13 @@ export class GitOperations {
       throw new Error('找不到对应的搁置补丁');
     }
     try {
-      await this.cli.execWithStdin(['apply', '--3way', '-'], data.patch, { cwd: repoRoot });
+      const direct = await this.cli.execWithStdin(['apply', '-'], data.patch, {
+        cwd: repoRoot,
+        allowNonZero: true,
+      });
+      if (direct.exitCode !== 0) {
+        await this.cli.execWithStdin(['apply', '--3way', '-'], data.patch, { cwd: repoRoot });
+      }
       if (removeAfter) {
         await removeShelfEntry(this.cli, repoRoot, shelfId);
       }
@@ -951,7 +957,13 @@ export class GitOperations {
   }
 
   async applyPatchFile(repoRoot: string, patchFilePath: string): Promise<void> {
-    await this.cli.exec(['apply', '--3way', patchFilePath], { cwd: repoRoot });
+    const direct = await this.cli.exec(['apply', patchFilePath], {
+      cwd: repoRoot,
+      allowNonZero: true,
+    });
+    if (direct.exitCode !== 0) {
+      await this.cli.exec(['apply', '--3way', patchFilePath], { cwd: repoRoot });
+    }
   }
 
   /* ==================== Operation Control (Merge/Rebase/Cherry-pick/Revert) ==================== */
