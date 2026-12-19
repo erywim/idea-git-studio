@@ -1,0 +1,916 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import * as vscode from 'vscode';
+import { getGitErrorMessage, GitCli } from '../git/cli';
+import { loadCommitDetails, loadFileDiff, loadRefRangeFiles } from '../git/details';
+import { loadCommitLog, loadDistinctAuthors, loadFileHistory } from '../git/log';
+import { GitOperations, type OperationCallbacks } from '../git/operations';
+import { buildRemoteLink } from '../git/remoteUrl';
+import { RepoManager } from '../git/repoManager';
+import {
+  DEFAULT_LOG_FILTER,
+  type ExtToGitPanelMessage,
+  type GitPanelToExtMessage,
+  type LogFilter,
+} from '../protocol/messages';
+import { BlameController } from '../services/blameController';
+import { WorkspaceStateService } from '../services/workspaceState';
+import { DiffPanelManager } from './diffPanelManager';
+import { buildWebviewHtml } from './html';
+import { MergePanelManager } from './mergePanelManager';
+import { buildRevisionUri, openNativeVscodeDiff } from './revisionContentProvider';
+
+export interface GitPanelHostHooks {
+  onMutated: () => Promise<void>;
+  onUndoCommitPrefill: (message: string) => void;
+  buildOpCallbacks: (repoRoot: string) => OperationCallbacks;
+}
+
+export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disposable {
+  public static readonly viewType = 'ideaGit.gitView';
+
+  private view: vscode.WebviewView | undefined;
+  private isReady = false;
+  private pendingMessages: ExtToGitPanelMessage[] = [];
+  private currentFilter: LogFilter = { ...DEFAULT_LOG_FILTER };
+  private currentLimit = 500;
+  private activeTabId = 'log-1';
+  private consoleUnsub: (() => void) | undefined;
+
+  constructor(
+    private readonly extensionUri: vscode.Uri,
+    private readonly cli: GitCli,
+    private readonly ops: GitOperations,
+    private readonly repoManager: RepoManager,
+    private readonly stateService: WorkspaceStateService,
+    private readonly diffManager: DiffPanelManager,
+    private readonly mergeManager: MergePanelManager,
+    private readonly blameController: BlameController,
+    private readonly hooks: GitPanelHostHooks
+  ) {
+    this.currentLimit = this.stateService.getMaxLogCount();
+    this.consoleUnsub = this.cli.onConsoleEntry((entry) => {
+      if (this.isReady) {
+        this.post({ type: 'consoleEntry', entry });
+      }
+    });
+  }
+
+  resolveWebviewView(webviewView: vscode.WebviewView): void {
+    this.view = webviewView;
+    this.isReady = false;
+
+    webviewView.webview.options = {
+      enableScripts: true,
+      localResourceRoots: [vscode.Uri.joinPath(this.extensionUri, 'dist', 'webview')],
+    };
+
+    webviewView.webview.html = buildWebviewHtml(
+      webviewView.webview,
+      this.extensionUri,
+      'gitPanel',
+      'Git'
+    );
+
+    webviewView.webview.onDidReceiveMessage((msg: GitPanelToExtMessage) => {
+      void this.handleMessage(msg);
+    });
+
+    webviewView.onDidDispose(() => {
+      this.view = undefined;
+      this.isReady = false;
+    });
+  }
+
+  async reveal(): Promise<void> {
+    await vscode.commands.executeCommand('ideaGit.gitView.focus');
+  }
+
+  async openFileHistory(filePath: string, startLine?: number, endLine?: number): Promise<void> {
+    await this.reveal();
+    this.sendOrQueue({ type: 'openFileHistoryTab', path: filePath, startLine, endLine });
+  }
+
+  async openBranchCompare(baseBranch: string, targetBranch: string): Promise<void> {
+    await this.reveal();
+    this.sendOrQueue({ type: 'openCompareTab', baseBranch, targetBranch });
+  }
+
+  async focusCommit(hash: string): Promise<void> {
+    await this.reveal();
+    this.sendOrQueue({ type: 'focusCommit', hash });
+  }
+
+  async openPushDialog(): Promise<void> {
+    await this.reveal();
+    const repo = this.repoManager.getActiveRepo();
+    if (!repo) {
+      return;
+    }
+    const snap = await this.repoManager.loadSnapshot(
+      repo.id,
+      this.stateService.getFavorites(repo.id),
+      this.stateService.getRecentBranches(repo.id)
+    );
+    if (!snap) {
+      return;
+    }
+    const remoteNames = new Set(snap.remotes.map((r) => r.name));
+    const preview = await this.ops.getPushPreview(repo.id, repo.rootPath, remoteNames);
+    this.sendOrQueue({ type: 'pushPreviewLoaded', preview });
+  }
+
+  async refreshAll(): Promise<void> {
+    if (!this.isReady) {
+      return;
+    }
+    await this.pushFullState(this.activeTabId, this.currentFilter, this.currentLimit);
+  }
+
+  private sendOrQueue(msg: ExtToGitPanelMessage): void {
+    if (this.isReady && this.view) {
+      this.post(msg);
+    } else {
+      this.pendingMessages.push(msg);
+    }
+  }
+
+  private post(msg: ExtToGitPanelMessage): void {
+    void this.view?.webview.postMessage(msg);
+  }
+
+  private async pushFullState(tabId: string, filter: LogFilter, limit: number): Promise<void> {
+    const activeRepo = this.repoManager.getActiveRepo();
+    const repos = await this.repoManager.loadAllRepoInfos((id) => ({
+      favorites: this.stateService.getFavorites(id),
+      recent: this.stateService.getRecentBranches(id),
+    }));
+
+    if (!activeRepo) {
+      this.post({
+        type: 'init',
+        repos: [],
+        activeRepoId: '',
+        preferences: this.stateService.getPreferences(),
+        consoleEntries: this.cli.getConsoleEntries(),
+        users: [],
+      });
+      return;
+    }
+
+    const [snap, users] = await Promise.all([
+      this.repoManager.loadSnapshot(
+        activeRepo.id,
+        this.stateService.getFavorites(activeRepo.id),
+        this.stateService.getRecentBranches(activeRepo.id)
+      ),
+      loadDistinctAuthors(this.cli, activeRepo.rootPath),
+    ]);
+
+    this.post({
+      type: 'init',
+      repos,
+      activeRepoId: activeRepo.id,
+      preferences: this.stateService.getPreferences(),
+      consoleEntries: this.cli.getConsoleEntries(),
+      users,
+    });
+
+    if (!snap) {
+      return;
+    }
+
+    this.post({
+      type: 'refsUpdated',
+      branches: snap.branches,
+      tags: snap.tags,
+      remotes: snap.remotes,
+      repo: snap.repo,
+    });
+
+    await this.pushLog(tabId, filter, limit, false);
+  }
+
+  private async pushLog(
+    tabId: string,
+    filter: LogFilter,
+    limit: number,
+    append: boolean
+  ): Promise<void> {
+    const activeRepo = this.repoManager.getActiveRepo();
+    if (!activeRepo) {
+      return;
+    }
+    this.activeTabId = tabId;
+    this.currentFilter = filter;
+    this.currentLimit = limit;
+
+    this.post({ type: 'loading', tabId, busy: true });
+    try {
+      const snap = await this.repoManager.loadSnapshot(
+        activeRepo.id,
+        this.stateService.getFavorites(activeRepo.id),
+        this.stateService.getRecentBranches(activeRepo.id)
+      );
+      if (!snap) {
+        return;
+      }
+      const remoteNames = new Set(snap.remotes.map((r) => r.name));
+      const { rows, hasMore } = await loadCommitLog(this.cli, activeRepo.rootPath, filter, limit, {
+        headHash: snap.repo.headHash,
+        remoteNames,
+        locale: this.stateService.getLocale(),
+        currentUserEmail: snap.repo.currentUserEmail,
+        currentUserName: snap.repo.currentUserName,
+      });
+
+      this.post({
+        type: 'logLoaded',
+        tabId,
+        rows,
+        hasMore,
+        totalLoaded: rows.length,
+        append,
+      });
+    } finally {
+      this.post({ type: 'loading', tabId, busy: false });
+    }
+  }
+
+  private async handleMessage(msg: GitPanelToExtMessage): Promise<void> {
+    const repo = this.repoManager.getActiveRepo();
+
+    try {
+      switch (msg.type) {
+        case 'ready': {
+          this.isReady = true;
+          await this.pushFullState(this.activeTabId, this.currentFilter, this.currentLimit);
+          for (const queued of this.pendingMessages.splice(0)) {
+            this.post(queued);
+          }
+          break;
+        }
+        case 'selectRepo': {
+          if (this.repoManager.setActiveRepo(msg.repoId)) {
+            await this.hooks.onMutated();
+          }
+          break;
+        }
+        case 'refresh': {
+          await this.pushFullState(msg.tabId, msg.filter, msg.limit);
+          break;
+        }
+        case 'loadLog': {
+          await this.pushLog(msg.tabId, msg.filter, msg.limit, Boolean(msg.append));
+          break;
+        }
+        case 'loadCommitDetails': {
+          if (!repo) {
+            return;
+          }
+          const snap = await this.repoManager.loadSnapshot(repo.id, [], []);
+          const remoteNames = new Set(snap?.remotes.map((r) => r.name) ?? []);
+          const details = await loadCommitDetails(this.cli, repo.rootPath, msg.hashes, remoteNames);
+          this.post({ type: 'commitDetailsLoaded', tabId: msg.tabId, details });
+          break;
+        }
+        case 'loadEmbeddedDiff': {
+          if (!repo) {
+            return;
+          }
+          const targetRepo = this.repoManager.getRepoById(msg.source.repoId) ?? repo;
+          const diff = await loadFileDiff(
+            this.cli,
+            targetRepo.rootPath,
+            msg.source,
+            msg.file,
+            msg.whitespaceMode
+          );
+          this.post({ type: 'embeddedDiffLoaded', tabId: msg.tabId, diff });
+          break;
+        }
+        case 'openDiffPanel': {
+          await this.diffManager.openDiff({
+            source: msg.source,
+            files: msg.files,
+            activeIndex: msg.activeIndex,
+            title: msg.title,
+            whitespaceMode: msg.whitespaceMode,
+          });
+          break;
+        }
+        case 'openNativeDiff': {
+          if (!repo) {
+            return;
+          }
+          const targetRepo = this.repoManager.getRepoById(msg.source.repoId) ?? repo;
+          const diff = await loadFileDiff(this.cli, targetRepo.rootPath, msg.source, msg.file);
+          await openNativeVscodeDiff(
+            this.cli,
+            targetRepo.rootPath,
+            diff.leftRef,
+            diff.isWorkingTree && !diff.staged ? undefined : diff.rightRef,
+            msg.file.path,
+            msg.file.oldPath,
+            `${path.basename(msg.file.path)} (${diff.leftLabel} ↔ ${diff.rightLabel})`,
+            diff.isWorkingTree
+          );
+          break;
+        }
+        case 'openFile': {
+          if (!repo) {
+            return;
+          }
+          const uri = vscode.Uri.file(path.join(repo.rootPath, msg.path));
+          await vscode.window.showTextDocument(uri, { preview: false });
+          break;
+        }
+        case 'openRepoVersion': {
+          if (!repo) {
+            return;
+          }
+          const uri = buildRevisionUri(repo.rootPath, msg.hash, msg.path);
+          const doc = await vscode.workspace.openTextDocument(uri);
+          await vscode.window.showTextDocument(doc, { preview: true });
+          break;
+        }
+        case 'showFileHistory': {
+          this.post({ type: 'openFileHistoryTab', path: msg.path });
+          break;
+        }
+        case 'loadFileHistory': {
+          if (!repo) {
+            return;
+          }
+          const snap = await this.repoManager.loadSnapshot(repo.id, [], []);
+          const remoteNames = new Set(snap?.remotes.map((r) => r.name) ?? []);
+          const { rows, hasMore } = await loadFileHistory(this.cli, repo.rootPath, msg.path, msg.limit, {
+            headHash: snap?.repo.headHash ?? '',
+            remoteNames,
+            locale: this.stateService.getLocale(),
+            currentUserEmail: snap?.repo.currentUserEmail,
+            currentUserName: snap?.repo.currentUserName,
+            startLine: msg.startLine,
+            endLine: msg.endLine,
+          });
+          this.post({
+            type: 'fileHistoryLoaded',
+            payload: {
+              tabId: msg.tabId,
+              repoId: repo.id,
+              path: msg.path,
+              startLine: msg.startLine,
+              endLine: msg.endLine,
+              commits: rows,
+              hasMore,
+            },
+          });
+          break;
+        }
+        case 'toggleBlame': {
+          if (!repo) {
+            return;
+          }
+          await this.blameController.showForFile(path.join(repo.rootPath, msg.path));
+          break;
+        }
+        case 'copyText': {
+          await vscode.env.clipboard.writeText(msg.text);
+          this.post({ type: 'toast', level: 'info', message: msg.label ? `已复制 ${msg.label}` : '已复制到剪贴板' });
+          break;
+        }
+        case 'openOnRemote': {
+          if (!repo) {
+            return;
+          }
+          const res = await this.cli.exec(['remote', 'get-url', 'origin'], {
+            cwd: repo.rootPath,
+            silent: true,
+            allowNonZero: true,
+          });
+          const url = buildRemoteLink(res.stdout.trim(), msg.kind, msg.value);
+          if (url) {
+            await vscode.env.openExternal(vscode.Uri.parse(url));
+          } else {
+            this.post({ type: 'toast', level: 'warning', message: '未找到可用的远程仓库 URL' });
+          }
+          break;
+        }
+        case 'updatePreferences': {
+          await this.stateService.updatePreferences(msg.patch);
+          break;
+        }
+        case 'clearConsole': {
+          this.cli.clearConsole();
+          this.post({ type: 'consoleCleared' });
+          break;
+        }
+        case 'fetchAll': {
+          if (!repo) {
+            return;
+          }
+          await vscode.window.withProgress(
+            { location: vscode.ProgressLocation.Notification, title: '正在提取所有远程...' },
+            () => this.ops.fetchAll(repo.rootPath)
+          );
+          await this.hooks.onMutated();
+          this.post({ type: 'toast', level: 'info', message: '已提取所有远程分支。' });
+          break;
+        }
+        case 'pullCurrent': {
+          if (!repo) {
+            return;
+          }
+          await vscode.window.withProgress(
+            { location: vscode.ProgressLocation.Notification, title: '正在拉取更新...' },
+            () => this.ops.pull(repo.rootPath, false)
+          );
+          await this.hooks.onMutated();
+          this.post({ type: 'toast', level: 'info', message: '拉取完成。' });
+          break;
+        }
+        case 'openPushDialog': {
+          await this.openPushDialog();
+          break;
+        }
+        case 'executePush': {
+          if (!repo) {
+            return;
+          }
+          await vscode.window.withProgress(
+            { location: vscode.ProgressLocation.Notification, title: `正在推送 ${msg.localBranch}...` },
+            () =>
+              this.ops.push(repo.rootPath, {
+                remoteName: msg.remoteName,
+                localBranch: msg.localBranch,
+                remoteBranch: msg.remoteBranch,
+                forceWithLease: msg.forceWithLease,
+                pushTags: msg.pushTags,
+                setUpstream: true,
+              })
+          );
+          await this.hooks.onMutated();
+          this.post({ type: 'toast', level: 'info', message: `已推送到 ${msg.remoteName}/${msg.remoteBranch}。` });
+          break;
+        }
+        case 'createBranch': {
+          if (!repo) {
+            return;
+          }
+          await this.ops.createBranch(
+            repo.rootPath,
+            {
+              name: msg.name,
+              baseRef: msg.baseRef,
+              checkout: msg.checkout,
+              fromRemote: msg.fromRemote,
+            },
+            this.hooks.buildOpCallbacks(repo.rootPath)
+          );
+          if (msg.checkout) {
+            await this.stateService.recordRecentBranch(repo.id, 'local', msg.name.trim());
+          }
+          await this.hooks.onMutated();
+          this.post({ type: 'toast', level: 'info', message: `已创建分支 ${msg.name.trim()}。` });
+          break;
+        }
+        case 'branchAction': {
+          if (!repo) {
+            return;
+          }
+          await this.handleBranchAction(repo.id, repo.rootPath, msg);
+          break;
+        }
+        case 'createTag': {
+          if (!repo) {
+            return;
+          }
+          await this.ops.createTag(repo.rootPath, msg.hash, msg.name, msg.message);
+          await this.hooks.onMutated();
+          this.post({ type: 'toast', level: 'info', message: `已创建标签 ${msg.name}。` });
+          break;
+        }
+        case 'tagAction': {
+          if (!repo) {
+            return;
+          }
+          const opCb = this.hooks.buildOpCallbacks(repo.rootPath);
+          if (msg.action === 'checkout') {
+            await this.ops.checkoutRevision(repo.rootPath, msg.tag.name, opCb);
+            await this.hooks.onMutated();
+          } else if (msg.action === 'delete') {
+            const confirm = await vscode.window.showWarningMessage(
+              `确认删除标签 ${msg.tag.name} 吗？`,
+              { modal: true },
+              '仅删除本地',
+              '同时删除远程'
+            );
+            if (confirm === '仅删除本地') {
+              await this.ops.deleteTag(repo.rootPath, msg.tag.name);
+              await this.hooks.onMutated();
+            } else if (confirm === '同时删除远程') {
+              await this.ops.deleteTag(repo.rootPath, msg.tag.name, 'origin');
+              await this.hooks.onMutated();
+            }
+          } else if (msg.action === 'push') {
+            await this.ops.pushTag(repo.rootPath, 'origin', msg.tag.name);
+            this.post({ type: 'toast', level: 'info', message: `已推送标签 ${msg.tag.name}。` });
+          } else if (msg.action === 'newBranchFrom') {
+            const name = await vscode.window.showInputBox({
+              title: `从标签 ${msg.tag.name} 新建分支`,
+              prompt: '输入新分支名称',
+              ignoreFocusOut: true,
+            });
+            if (name?.trim()) {
+              await this.ops.createBranch(
+                repo.rootPath,
+                { name: name.trim(), baseRef: msg.tag.name, checkout: true },
+                opCb
+              );
+              await this.hooks.onMutated();
+            }
+          }
+          break;
+        }
+        case 'manageRemotes': {
+          if (!repo) {
+            return;
+          }
+          if (msg.action === 'add' && msg.name && msg.url) {
+            await this.ops.addRemote(repo.rootPath, msg.name, msg.url);
+          } else if (msg.action === 'edit' && msg.name && msg.url) {
+            await this.ops.setRemoteUrl(repo.rootPath, msg.name, msg.url);
+          } else if (msg.action === 'remove' && msg.name) {
+            await this.ops.removeRemote(repo.rootPath, msg.name);
+          }
+          await this.hooks.onMutated();
+          break;
+        }
+        case 'commitAction': {
+          if (!repo) {
+            return;
+          }
+          await this.handleCommitAction(repo.id, repo.rootPath, msg);
+          break;
+        }
+        case 'resetBranch': {
+          if (!repo) {
+            return;
+          }
+          if (msg.mode === 'hard') {
+            const confirm = await vscode.window.showWarningMessage(
+              `警告：硬重置 (Hard Reset) 到 ${msg.hash.slice(0, 7)} 会永久丢弃所有未提交的本地更改！确认继续吗？`,
+              { modal: true },
+              '确认硬重置'
+            );
+            if (confirm !== '确认硬重置') {
+              return;
+            }
+          }
+          await this.ops.resetBranch(repo.rootPath, msg.hash, msg.mode);
+          await this.hooks.onMutated();
+          this.post({ type: 'toast', level: 'info', message: `已重置 (${msg.mode}) 到 ${msg.hash.slice(0, 7)}。` });
+          break;
+        }
+        case 'compareCommits': {
+          if (!repo) {
+            return;
+          }
+          this.post({ type: 'openCompareTab', baseBranch: msg.baseHash, targetBranch: msg.targetHash });
+          break;
+        }
+        case 'compareBranches': {
+          if (!repo) {
+            return;
+          }
+          const snap = await this.repoManager.loadSnapshot(repo.id, [], []);
+          const remoteNames = new Set(snap?.remotes.map((r) => r.name) ?? []);
+          const payload = await this.ops.compareBranches(
+            repo.id,
+            repo.rootPath,
+            msg.baseBranch,
+            msg.targetBranch,
+            {
+              headHash: snap?.repo.headHash ?? '',
+              remoteNames,
+              locale: this.stateService.getLocale(),
+              currentUserEmail: snap?.repo.currentUserEmail,
+              currentUserName: snap?.repo.currentUserName,
+            }
+          );
+          this.post({
+            type: 'branchCompareLoaded',
+            tabId: `compare:${msg.baseBranch}..${msg.targetBranch}`,
+            payload,
+          });
+          break;
+        }
+        case 'loadInteractiveRebase': {
+          if (!repo) {
+            return;
+          }
+          const entries = await this.ops.loadInteractiveRebaseEntries(repo.rootPath, msg.baseHash);
+          this.post({ type: 'interactiveRebaseLoaded', baseHash: msg.baseHash, entries });
+          break;
+        }
+        case 'executeInteractiveRebase': {
+          if (!repo) {
+            return;
+          }
+          await this.ops.executeInteractiveRebase(
+            repo.rootPath,
+            msg.baseHash,
+            msg.entries,
+            this.hooks.buildOpCallbacks(repo.rootPath)
+          );
+          await this.hooks.onMutated();
+          this.post({ type: 'toast', level: 'info', message: '交互式变基已完成。' });
+          break;
+        }
+        case 'fileCommitAction': {
+          if (!repo) {
+            return;
+          }
+          if (msg.action === 'revertChanges') {
+            await this.ops.revertFileChangesFromCommit(repo.rootPath, msg.hash, msg.path);
+            this.post({ type: 'toast', level: 'info', message: `已还原 ${path.basename(msg.path)} 的提交更改到工作区。` });
+          } else {
+            await this.ops.cherryPickFileChangesFromCommit(repo.rootPath, msg.hash, msg.path);
+            this.post({ type: 'toast', level: 'info', message: `已优选 ${path.basename(msg.path)} 的更改到工作区。` });
+          }
+          await this.hooks.onMutated();
+          break;
+        }
+        case 'applyPatch': {
+          await vscode.commands.executeCommand('ideaGit.applyPatch');
+          break;
+        }
+        case 'diffHunkAction': {
+          if (!repo || msg.source.kind !== 'working') {
+            return;
+          }
+          await this.ops.applyWorkingHunkAction(
+            repo.rootPath,
+            msg.path,
+            msg.hunk,
+            msg.action,
+            msg.source.staged
+          );
+          await this.hooks.onMutated();
+          break;
+        }
+        case 'operationControl': {
+          if (!repo) {
+            return;
+          }
+          const snap = await this.repoManager.loadSnapshot(repo.id, [], []);
+          const opState = snap?.repo.operationState;
+          if (msg.action === 'resolveConflicts') {
+            await this.mergeManager.openMergeForRepo(repo.id);
+          } else if (opState && msg.action === 'continue') {
+            await this.ops.continueOperation(repo.rootPath, opState.kind);
+            await this.hooks.onMutated();
+          } else if (opState && msg.action === 'abort') {
+            await this.ops.abortOperation(repo.rootPath, opState.kind);
+            await this.hooks.onMutated();
+          }
+          break;
+        }
+      }
+    } catch (err) {
+      const text = getGitErrorMessage(err);
+      this.post({ type: 'toast', level: 'error', message: text });
+      vscode.window.showErrorMessage(`IDEA Git: ${text}`);
+      await this.hooks.onMutated();
+    }
+  }
+
+  private async handleBranchAction(
+    repoId: string,
+    repoRoot: string,
+    msg: Extract<GitPanelToExtMessage, { type: 'branchAction' }>
+  ): Promise<void> {
+    const opCb = this.hooks.buildOpCallbacks(repoRoot);
+    const { branch, action } = msg;
+
+    switch (action) {
+      case 'checkout': {
+        const target = await this.ops.checkoutBranch(repoRoot, branch.name, branch.type, opCb);
+        await this.stateService.recordRecentBranch(repoId, 'local', target);
+        await this.hooks.onMutated();
+        this.post({ type: 'toast', level: 'info', message: `已签出 ${target}。` });
+        break;
+      }
+      case 'newBranchFrom': {
+        const suggested = branch.type === 'remote' ? branch.name.replace(/^[^/]+\//, '') : '';
+        const newName = await vscode.window.showInputBox({
+          title: `从 ${branch.name} 新建分支`,
+          prompt: '输入新分支名（创建后自动签出）',
+          value: suggested,
+          ignoreFocusOut: true,
+        });
+        if (!newName?.trim()) {
+          return;
+        }
+        await this.ops.createBranch(
+          repoRoot,
+          { name: newName.trim(), baseRef: branch.name, checkout: true, fromRemote: branch.type === 'remote' },
+          opCb
+        );
+        await this.stateService.recordRecentBranch(repoId, 'local', newName.trim());
+        await this.hooks.onMutated();
+        this.post({ type: 'toast', level: 'info', message: `已创建并签出 ${newName.trim()}。` });
+        break;
+      }
+      case 'checkoutAndRebase': {
+        await this.ops.checkoutAndRebaseOntoCurrent(repoRoot, branch.name, branch.type, opCb);
+        await this.hooks.onMutated();
+        this.post({ type: 'toast', level: 'info', message: `已签出 ${branch.name} 并变基到当前分支。` });
+        break;
+      }
+      case 'rebaseOnto': {
+        await this.ops.rebaseOnto(repoRoot, branch.name, opCb);
+        await this.hooks.onMutated();
+        this.post({ type: 'toast', level: 'info', message: `已变基到 ${branch.name}。` });
+        break;
+      }
+      case 'mergeIntoCurrent': {
+        const current = await this.ops.getCurrentBranch(repoRoot);
+        const confirm = await vscode.window.showWarningMessage(
+          `确认将 ${branch.name} 合并到当前分支 ${current} 吗？`,
+          { modal: true },
+          '合并'
+        );
+        if (confirm !== '合并') {
+          return;
+        }
+        await this.ops.mergeIntoCurrent(repoRoot, branch.name, opCb);
+        await this.hooks.onMutated();
+        this.post({ type: 'toast', level: 'info', message: `已将 ${branch.name} 合并到 ${current}。` });
+        break;
+      }
+      case 'rename': {
+        const nextName = await vscode.window.showInputBox({
+          title: `重命名分支 ${branch.name}`,
+          value: branch.name,
+          ignoreFocusOut: true,
+        });
+        if (!nextName?.trim() || nextName.trim() === branch.name) {
+          return;
+        }
+        await this.ops.renameBranch(repoRoot, branch.name, nextName.trim());
+        await this.hooks.onMutated();
+        this.post({ type: 'toast', level: 'info', message: `已重命名为 ${nextName.trim()}。` });
+        break;
+      }
+      case 'delete': {
+        const confirm = await vscode.window.showWarningMessage(
+          branch.type === 'remote'
+            ? `确认删除远程分支 ${branch.name} 吗？此操作将推送到远程仓库。`
+            : `确认删除本地分支 ${branch.name} 吗？`,
+          { modal: true },
+          '删除'
+        );
+        if (confirm !== '删除') {
+          return;
+        }
+        await this.ops.deleteBranch(repoRoot, branch.name, branch.type, opCb);
+        await this.hooks.onMutated();
+        this.post({ type: 'toast', level: 'info', message: `已删除分支 ${branch.name}。` });
+        break;
+      }
+      case 'push': {
+        await this.openPushDialog();
+        break;
+      }
+      case 'pull': {
+        await this.ops.pull(repoRoot, false);
+        await this.hooks.onMutated();
+        this.post({ type: 'toast', level: 'info', message: '拉取完成。' });
+        break;
+      }
+      case 'fetch': {
+        await this.ops.fetchAll(repoRoot);
+        await this.hooks.onMutated();
+        break;
+      }
+      case 'toggleFavorite': {
+        await this.stateService.toggleFavorite(repoId, branch.type, branch.name);
+        await this.hooks.onMutated();
+        break;
+      }
+      case 'compareWithCurrent': {
+        const current = (await this.ops.getCurrentBranch(repoRoot)) || 'HEAD';
+        this.post({ type: 'openCompareTab', baseBranch: current, targetBranch: branch.name });
+        break;
+      }
+      case 'showDiffWithWorking': {
+        const files = await loadRefRangeFiles(this.cli, repoRoot, branch.name, 'HEAD');
+        if (files.length === 0) {
+          this.post({ type: 'toast', level: 'info', message: `工作区与 ${branch.name} 没有差异。` });
+          return;
+        }
+        await this.diffManager.openDiff({
+          source: { kind: 'working', repoId, staged: false, againstRef: branch.name },
+          files,
+          activeIndex: 0,
+          title: `与 ${branch.name} 的工作树差异`,
+        });
+        break;
+      }
+    }
+  }
+
+  private async handleCommitAction(
+    repoId: string,
+    repoRoot: string,
+    msg: Extract<GitPanelToExtMessage, { type: 'commitAction' }>
+  ): Promise<void> {
+    if (msg.hashes.length === 0) {
+      return;
+    }
+    const opCb = this.hooks.buildOpCallbacks(repoRoot);
+    const primary = msg.hashes[0];
+
+    switch (msg.action) {
+      case 'cherryPick':
+        await this.ops.cherryPick(repoRoot, msg.hashes, opCb);
+        await this.hooks.onMutated();
+        this.post({ type: 'toast', level: 'info', message: `已优选 ${msg.hashes.length} 个提交。` });
+        break;
+      case 'checkoutRevision':
+        await this.ops.checkoutRevision(repoRoot, primary, opCb);
+        await this.hooks.onMutated();
+        this.post({ type: 'toast', level: 'info', message: `已签出修订 ${primary.slice(0, 7)} (游离 HEAD)。` });
+        break;
+      case 'revert':
+        await this.ops.revertCommits(repoRoot, msg.hashes, opCb);
+        await this.hooks.onMutated();
+        this.post({ type: 'toast', level: 'info', message: `已还原 ${msg.hashes.length} 个提交。` });
+        break;
+      case 'undoCommit': {
+        const confirm = await vscode.window.showWarningMessage(
+          '确认撤销最近一次提交吗？更改将保留在本地暂存区中。',
+          { modal: true },
+          '撤销提交'
+        );
+        if (confirm !== '撤销提交') {
+          return;
+        }
+        const prevMsg = await this.ops.undoLastCommit(repoRoot);
+        this.hooks.onUndoCommitPrefill(prevMsg);
+        await this.hooks.onMutated();
+        this.post({ type: 'toast', level: 'info', message: '已撤销提交，更改已回到提交面板。' });
+        break;
+      }
+      case 'editMessage': {
+        const curMsg = await this.cli.exec(['log', '-n', '1', '--format=%B', primary], {
+          cwd: repoRoot,
+          silent: true,
+        });
+        const edited = await vscode.window.showInputBox({
+          title: '编辑提交消息 (Amend)',
+          value: curMsg.stdout.trim(),
+          ignoreFocusOut: true,
+        });
+        if (!edited?.trim()) {
+          return;
+        }
+        await this.ops.amendCommitMessage(repoRoot, edited.trim());
+        await this.hooks.onMutated();
+        this.post({ type: 'toast', level: 'info', message: '已更新提交消息。' });
+        break;
+      }
+      case 'createPatch': {
+        const patch = await this.ops.createPatchFromCommit(repoRoot, primary);
+        const targetUri = await vscode.window.showSaveDialog({
+          defaultUri: vscode.Uri.file(path.join(repoRoot, `${primary.slice(0, 7)}.patch`)),
+          filters: { 'Patch Files': ['patch', 'diff'] },
+        });
+        if (targetUri) {
+          await fs.writeFile(targetUri.fsPath, patch, 'utf8');
+          this.post({ type: 'toast', level: 'info', message: `已保存补丁到 ${path.basename(targetUri.fsPath)}` });
+        }
+        break;
+      }
+      case 'compareWithLocal': {
+        const files = await loadRefRangeFiles(this.cli, repoRoot, primary, 'HEAD');
+        if (files.length === 0) {
+          this.post({ type: 'toast', level: 'info', message: '本地与所选提交没有差异。' });
+          return;
+        }
+        await this.diffManager.openDiff({
+          source: { kind: 'working', repoId, staged: false, againstRef: primary },
+          files,
+          activeIndex: 0,
+          title: `本地与 ${primary.slice(0, 7)} 比较`,
+        });
+        break;
+      }
+    }
+  }
+
+  dispose(): void {
+    this.consoleUnsub?.();
+  }
+}

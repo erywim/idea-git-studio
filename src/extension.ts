@@ -1,0 +1,450 @@
+import path from 'node:path';
+import * as vscode from 'vscode';
+import { getGitErrorMessage, GitCli } from './git/cli';
+import { GitOperations, type OperationCallbacks } from './git/operations';
+import { buildRemoteLink } from './git/remoteUrl';
+import { RepoManager } from './git/repoManager';
+import { BlameController } from './services/blameController';
+import { BranchPopupService } from './services/branchPopup';
+import { WorkspaceStateService } from './services/workspaceState';
+import { CommitViewProvider } from './views/commitViewProvider';
+import { DiffPanelManager } from './views/diffPanelManager';
+import { GitPanelProvider } from './views/gitPanelProvider';
+import { MergePanelManager } from './views/mergePanelManager';
+import { REVISION_SCHEME, RevisionContentProvider } from './views/revisionContentProvider';
+
+export async function activate(context: vscode.ExtensionContext): Promise<void> {
+  const output = vscode.window.createOutputChannel('IDEA Git');
+  const cli = new GitCli();
+  const ops = new GitOperations(cli);
+  const stateService = new WorkspaceStateService(context.workspaceState);
+  const repoManager = new RepoManager(cli);
+
+  // Mirror Git console commands to OutputChannel as well
+  const unsubLog = cli.onConsoleEntry((entry) => {
+    output.appendLine(`[${entry.repoName}] $ ${entry.command} (${entry.durationMs}ms, exit=${entry.exitCode})`);
+    if (entry.stderr) {
+      output.appendLine(entry.stderr);
+    }
+  });
+
+  await repoManager.discover();
+
+  let gitPanelProvider: GitPanelProvider;
+  let commitViewProvider: CommitViewProvider;
+  let branchPopup: BranchPopupService;
+
+  const refreshAllViews = async (): Promise<void> => {
+    await Promise.all([
+      gitPanelProvider?.refreshAll(),
+      commitViewProvider?.refreshAll(),
+      branchPopup?.updateStatusBar(),
+    ]);
+  };
+
+  const diffManager = new DiffPanelManager(
+    context.extensionUri,
+    cli,
+    ops,
+    repoManager,
+    stateService,
+    refreshAllViews
+  );
+
+  const mergeManager = new MergePanelManager(
+    context.extensionUri,
+    cli,
+    ops,
+    repoManager,
+    stateService,
+    refreshAllViews
+  );
+
+  const blameController = new BlameController(cli, repoManager, stateService);
+
+  const buildOpCallbacks = (repoRoot: string): OperationCallbacks => ({
+    confirmUntrackedBackup: async (files) => {
+      const choice = await vscode.window.showWarningMessage(
+        `有 ${files.length} 个未跟踪文件将被覆盖（例如 ${files[0]}）。是否先自动备份到 .git/idea-git-backups 后重试？`,
+        { modal: true },
+        '备份并重试'
+      );
+      return choice === '备份并重试';
+    },
+    confirmStashAndRetry: async (actionLabel) => {
+      const choice = await vscode.window.showWarningMessage(
+        `${actionLabel} 会覆盖当前本地未提交更改。是否临时储藏 (Stash) 本地更改，完成操作后自动恢复？`,
+        { modal: true },
+        '储藏并重试'
+      );
+      return choice === '储藏并重试';
+    },
+    confirmForceDeleteBranch: async (branchName, reason) => {
+      const choice = await vscode.window.showWarningMessage(
+        `分支 "${branchName}" 尚未完全合并：\n${reason}\n是否强制删除 (git branch -D)？`,
+        { modal: true },
+        '强制删除'
+      );
+      return choice === '强制删除';
+    },
+    onConflictsDetected: async (conflictedFiles) => {
+      const repo = repoManager.findRepoForFile(repoRoot) ?? repoManager.getActiveRepo();
+      const choice = await vscode.window.showWarningMessage(
+        `检测到 ${conflictedFiles.length || 1} 个合并冲突文件。是否立即打开三栏合并编辑器解决冲突？`,
+        '打开三栏合并编辑器',
+        '打开 VS Code Merge Editor'
+      );
+      if (choice === '打开三栏合并编辑器' && repo) {
+        await mergeManager.openMergeForRepo(repo.id, conflictedFiles[0]);
+      } else if (choice === '打开 VS Code Merge Editor' && conflictedFiles[0]) {
+        const uri = vscode.Uri.file(path.join(repoRoot, conflictedFiles[0]));
+        await vscode.commands.executeCommand('git.openMergeEditor', uri).then(
+          () => {},
+          () => vscode.window.showTextDocument(uri)
+        );
+      }
+    },
+  });
+
+  commitViewProvider = new CommitViewProvider(
+    context.extensionUri,
+    cli,
+    ops,
+    repoManager,
+    stateService,
+    diffManager,
+    mergeManager,
+    { onMutated: refreshAllViews, buildOpCallbacks }
+  );
+
+  gitPanelProvider = new GitPanelProvider(
+    context.extensionUri,
+    cli,
+    ops,
+    repoManager,
+    stateService,
+    diffManager,
+    mergeManager,
+    blameController,
+    {
+      onMutated: refreshAllViews,
+      onUndoCommitPrefill: (message) => commitViewProvider.prefillCommitMessage(message),
+      buildOpCallbacks,
+    }
+  );
+
+  branchPopup = new BranchPopupService(cli, ops, repoManager, stateService, {
+    onMutated: refreshAllViews,
+    onCompareWithCurrent: (base, target) => {
+      void gitPanelProvider.openBranchCompare(base, target);
+    },
+    onShowDiffWithWorking: (branchName) => {
+      const repo = repoManager.getActiveRepo();
+      if (!repo) {
+        return;
+      }
+      void (async () => {
+        const { loadRefRangeFiles } = await import('./git/details');
+        const files = await loadRefRangeFiles(cli, repo.rootPath, branchName, 'HEAD');
+        if (files.length === 0) {
+          vscode.window.showInformationMessage(`工作树与 ${branchName} 没有差异。`);
+          return;
+        }
+        await diffManager.openDiff({
+          source: { kind: 'working', repoId: repo.id, staged: false, againstRef: branchName },
+          files,
+          activeIndex: 0,
+          title: `工作树与 ${branchName} 差异`,
+        });
+      })();
+    },
+    onOpenPushDialog: () => {
+      void gitPanelProvider.openPushDialog();
+    },
+    buildOpCallbacks,
+  });
+
+  // Register virtual document provider for native diff fallback & repo version preview
+  const revisionProvider = new RevisionContentProvider(cli);
+
+  const resolveTargetFile = (uri?: vscode.Uri): { repoId: string; repoRoot: string; relPath: string } | null => {
+    const fileUri = uri ?? vscode.window.activeTextEditor?.document.uri;
+    if (!fileUri || fileUri.scheme !== 'file') {
+      return null;
+    }
+    const repo = repoManager.findRepoForFile(fileUri.fsPath) ?? repoManager.getActiveRepo();
+    if (!repo) {
+      return null;
+    }
+    const relPath = path.relative(repo.rootPath, fileUri.fsPath).split(path.sep).join('/');
+    return { repoId: repo.id, repoRoot: repo.rootPath, relPath };
+  };
+
+  context.subscriptions.push(
+    output,
+    { dispose: unsubLog },
+    repoManager,
+    diffManager,
+    mergeManager,
+    blameController,
+    branchPopup,
+    gitPanelProvider,
+    commitViewProvider,
+    vscode.workspace.registerTextDocumentContentProvider(REVISION_SCHEME, revisionProvider),
+    vscode.window.registerWebviewViewProvider(GitPanelProvider.viewType, gitPanelProvider, {
+      webviewOptions: { retainContextWhenHidden: true },
+    }),
+    vscode.window.registerWebviewViewProvider(CommitViewProvider.viewType, commitViewProvider, {
+      webviewOptions: { retainContextWhenHidden: true },
+    }),
+
+    // Watch .git & workspace changes
+    repoManager.onDidChange(() => {
+      void refreshAllViews();
+    }),
+    vscode.workspace.onDidSaveTextDocument(() => {
+      void commitViewProvider.refreshAll();
+    }),
+    vscode.workspace.onDidChangeWorkspaceFolders(async () => {
+      await repoManager.discover();
+      await refreshAllViews();
+    }),
+
+    // Commands
+    vscode.commands.registerCommand('ideaGit.openGitLog', () => gitPanelProvider.reveal()),
+    vscode.commands.registerCommand('ideaGit.openCommitPanel', () => commitViewProvider.reveal()),
+    vscode.commands.registerCommand('ideaGit.branchesPopup', () => branchPopup.openPopup()),
+    vscode.commands.registerCommand('ideaGit.refresh', async () => {
+      await repoManager.discover();
+      await refreshAllViews();
+    }),
+    vscode.commands.registerCommand('ideaGit.fetchAll', async () => {
+      const repo = repoManager.getActiveRepo();
+      if (!repo) {
+        return;
+      }
+      try {
+        await vscode.window.withProgress(
+          { location: vscode.ProgressLocation.Notification, title: '正在提取所有远程...' },
+          () => ops.fetchAll(repo.rootPath)
+        );
+        await refreshAllViews();
+        vscode.window.showInformationMessage('已提取所有远程。');
+      } catch (err) {
+        vscode.window.showErrorMessage(`提取失败：${getGitErrorMessage(err)}`);
+      }
+    }),
+    vscode.commands.registerCommand('ideaGit.pull', async () => {
+      const repo = repoManager.getActiveRepo();
+      if (!repo) {
+        return;
+      }
+      try {
+        await vscode.window.withProgress(
+          { location: vscode.ProgressLocation.Notification, title: '正在拉取更新...' },
+          () => ops.pull(repo.rootPath, false)
+        );
+        await refreshAllViews();
+        vscode.window.showInformationMessage('拉取更新完成。');
+      } catch (err) {
+        vscode.window.showErrorMessage(`拉取失败：${getGitErrorMessage(err)}`);
+      }
+    }),
+    vscode.commands.registerCommand('ideaGit.push', () => gitPanelProvider.openPushDialog()),
+    vscode.commands.registerCommand('ideaGit.newBranch', async () => {
+      const repo = repoManager.getActiveRepo();
+      if (!repo) {
+        return;
+      }
+      const head = (await ops.getCurrentBranch(repo.rootPath)) || 'HEAD';
+      await branchPopup.promptCreateBranch(repo.id, repo.rootPath, head, false);
+    }),
+    vscode.commands.registerCommand('ideaGit.showFileHistory', async (uri?: vscode.Uri) => {
+      const target = resolveTargetFile(uri);
+      if (!target) {
+        vscode.window.showWarningMessage('请选择 Git 仓库中的文件以查看文件历史。');
+        return;
+      }
+      repoManager.setActiveRepo(target.repoId);
+      await gitPanelProvider.openFileHistory(target.relPath);
+    }),
+    vscode.commands.registerCommand('ideaGit.showSelectionHistory', async () => {
+      const editor = vscode.window.activeTextEditor;
+      const target = resolveTargetFile(editor?.document.uri);
+      if (!editor || !target) {
+        vscode.window.showWarningMessage('请在编辑器中选中代码行后查看所选内容的历史。');
+        return;
+      }
+      const startLine = editor.selection.start.line + 1;
+      const endLine = editor.selection.end.line + 1;
+      repoManager.setActiveRepo(target.repoId);
+      await gitPanelProvider.openFileHistory(target.relPath, startLine, endLine);
+    }),
+    vscode.commands.registerCommand('ideaGit.toggleBlame', async () => {
+      await blameController.toggleForEditor();
+    }),
+    vscode.commands.registerCommand('ideaGit.showWorkingDiff', async (uri?: vscode.Uri) => {
+      const target = resolveTargetFile(uri);
+      if (!target) {
+        return;
+      }
+      await diffManager.openDiff({
+        source: { kind: 'working', repoId: target.repoId, staged: false },
+        files: [{ path: target.relPath, status: 'M' }],
+        activeIndex: 0,
+        title: `与 HEAD 比较: ${path.basename(target.relPath)}`,
+      });
+    }),
+    vscode.commands.registerCommand('ideaGit.compareWithBranch', async (uri?: vscode.Uri) => {
+      const target = resolveTargetFile(uri);
+      if (!target) {
+        return;
+      }
+      const snap = await repoManager.loadSnapshot(target.repoId, [], []);
+      if (!snap) {
+        return;
+      }
+      const picked = await vscode.window.showQuickPick(
+        snap.branches.map((b) => ({ label: b.name, description: b.type === 'remote' ? '远程' : '本地' })),
+        { title: `将 ${path.basename(target.relPath)} 与分支比较` }
+      );
+      if (!picked) {
+        return;
+      }
+      await diffManager.openDiff({
+        source: { kind: 'working', repoId: target.repoId, staged: false, againstRef: picked.label },
+        files: [{ path: target.relPath, status: 'M' }],
+        activeIndex: 0,
+        title: `${path.basename(target.relPath)} (${picked.label} ↔ 本地)`,
+      });
+    }),
+    vscode.commands.registerCommand('ideaGit.openMergeEditor', async (uri?: vscode.Uri) => {
+      const target = resolveTargetFile(uri);
+      if (target) {
+        await mergeManager.openMergeForRepo(target.repoId, target.relPath);
+      } else {
+        await mergeManager.openMergeForRepo();
+      }
+    }),
+    vscode.commands.registerCommand('ideaGit.manageRemotes', async () => {
+      const repo = repoManager.getActiveRepo();
+      if (!repo) {
+        return;
+      }
+      const snap = await repoManager.loadSnapshot(repo.id, [], []);
+      const items: Array<{ label: string; description?: string; id: string }> = [
+        { label: '$(add) 添加远程仓库...', id: '__add__' },
+        ...(snap?.remotes ?? []).map((r) => ({
+          label: `$(remote) ${r.name}`,
+          description: r.fetchUrl,
+          id: r.name,
+        })),
+      ];
+      const pick = await vscode.window.showQuickPick(items, { title: '管理 Git 远程仓库' });
+      if (!pick) {
+        return;
+      }
+      if (pick.id === '__add__') {
+        const name = await vscode.window.showInputBox({ title: '远程仓库名称', value: 'origin' });
+        const url = name ? await vscode.window.showInputBox({ title: '远程仓库 URL' }) : undefined;
+        if (name && url) {
+          await ops.addRemote(repo.rootPath, name, url);
+          await refreshAllViews();
+        }
+      } else {
+        const sub = await vscode.window.showQuickPick(
+          [
+            { label: '$(edit) 修改 URL', id: 'edit' },
+            { label: '$(trash) 移除远程仓库', id: 'remove' },
+          ],
+          { title: `远程仓库: ${pick.id}` }
+        );
+        if (sub?.id === 'edit') {
+          const url = await vscode.window.showInputBox({ title: `修改 ${pick.id} 的 URL`, value: pick.description });
+          if (url) {
+            await ops.setRemoteUrl(repo.rootPath, pick.id, url);
+            await refreshAllViews();
+          }
+        } else if (sub?.id === 'remove') {
+          await ops.removeRemote(repo.rootPath, pick.id);
+          await refreshAllViews();
+        }
+      }
+    }),
+    vscode.commands.registerCommand('ideaGit.applyPatch', async () => {
+      const repo = repoManager.getActiveRepo();
+      if (!repo) {
+        return;
+      }
+      const picked = await vscode.window.showOpenDialog({
+        canSelectMany: false,
+        filters: { 'Patch Files': ['patch', 'diff'] },
+        title: '选择要应用的补丁文件',
+      });
+      if (!picked?.[0]) {
+        return;
+      }
+      try {
+        await ops.applyPatchFile(repo.rootPath, picked[0].fsPath);
+        await refreshAllViews();
+        vscode.window.showInformationMessage(`已应用补丁 ${path.basename(picked[0].fsPath)}。`);
+      } catch (err) {
+        vscode.window.showErrorMessage(`应用补丁失败：${getGitErrorMessage(err)}`);
+      }
+    }),
+    vscode.commands.registerCommand('ideaGit.openOnRemote', async (uri?: vscode.Uri) => {
+      const target = resolveTargetFile(uri);
+      if (!target) {
+        return;
+      }
+      const [remoteRes, branch] = await Promise.all([
+        cli.exec(['remote', 'get-url', 'origin'], { cwd: target.repoRoot, silent: true, allowNonZero: true }),
+        ops.getCurrentBranch(target.repoRoot),
+      ]);
+      const url = buildRemoteLink(remoteRes.stdout.trim(), 'file', target.relPath, branch || 'HEAD');
+      if (url) {
+        await vscode.env.openExternal(vscode.Uri.parse(url));
+      } else {
+        vscode.window.showWarningMessage('未能解析远程仓库 Web 链接。');
+      }
+    }),
+    vscode.commands.registerCommand('ideaGit.showCommitInLog', async (arg?: { repoId?: string; hash?: string }) => {
+      if (arg?.repoId) {
+        repoManager.setActiveRepo(arg.repoId);
+      }
+      if (arg?.hash) {
+        await gitPanelProvider.focusCommit(arg.hash);
+      } else {
+        await gitPanelProvider.reveal();
+      }
+    }),
+    vscode.commands.registerCommand(
+      'ideaGit.openDiffForCommitFile',
+      async (arg?: { repoId?: string; hash?: string; path?: string }) => {
+        if (!arg?.hash || !arg.path) {
+          return;
+        }
+        const repoId = arg.repoId ?? repoManager.getActiveRepo()?.id;
+        if (!repoId) {
+          return;
+        }
+        await diffManager.openDiff({
+          source: { kind: 'commit', repoId, hashes: [arg.hash] },
+          files: [{ path: arg.path, status: 'M' }],
+          activeIndex: 0,
+          title: `${path.basename(arg.path)} (${arg.hash.slice(0, 7)})`,
+        });
+      }
+    ),
+    vscode.commands.registerCommand('ideaGit.copyCommitHash', async (hash?: string) => {
+      if (typeof hash === 'string' && hash) {
+        await vscode.env.clipboard.writeText(hash);
+        vscode.window.showInformationMessage(`已复制哈希: ${hash.slice(0, 7)}`);
+      }
+    })
+  );
+
+  await branchPopup.updateStatusBar();
+}
+
+export function deactivate(): void {}
