@@ -99,7 +99,7 @@
 .ig-branch-row {
   display: flex;
   align-items: center;
-  height: 22px;
+  height: 23px;
   padding-right: 8px;
   gap: 5px;
   cursor: pointer;
@@ -118,6 +118,7 @@
 
 .ig-branch-row.current-branch {
   font-weight: 600;
+  color: var(--vscode-editor-foreground, var(--ig-fg));
 }
 
 .ig-branch-group-label {
@@ -125,21 +126,35 @@
   font-weight: 500;
 }
 
-.ig-branch-sync {
-  margin-left: auto;
+.ig-branch-sync-inline {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
+  margin-left: 5px;
   font-size: 11px;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
 }
 
-.ig-ahead { color: var(--ig-status-added); }
-.ig-behind { color: var(--ig-status-modified); }
+.ig-sync-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 1.5px;
+}
+
+.ig-ahead { color: #57ab5a; }
+.ig-behind { color: #58a6ff; }
+
+.ig-branch-row.selected .ig-ahead { color: #7ee787; }
+.ig-branch-row.selected .ig-behind { color: #8cc8ff; }
+
+body.vscode-light .ig-ahead { color: #1a7f37; }
+body.vscode-light .ig-behind { color: #0969da; }
 
 .ig-branch-fav-btn {
   opacity: 0;
-  margin-left: 2px;
+  margin-left: auto;
   padding: 0;
   width: 16px;
   height: 16px;
@@ -150,6 +165,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
 }
 .ig-branch-row:hover .ig-branch-fav-btn,
 .ig-branch-fav-btn.starred {

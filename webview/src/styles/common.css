@@ -1,5 +1,34 @@
 /* Shared IntelliJ IDEA 2025 New UI Primitives */
 
+/* Suppress VS Code / Electron default blue focus rings; inputs use explicit border highlights */
+*:focus,
+*:focus-visible {
+  outline: none !important;
+}
+
+input[type='radio'],
+input[type='checkbox'] {
+  margin: 0;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+/* Instant IDEA Hover Tooltip */
+.ig-tooltip {
+  position: fixed;
+  z-index: 11000;
+  pointer-events: none;
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: 11.5px;
+  line-height: 1.3;
+  white-space: nowrap;
+  background: var(--vscode-editorHoverWidget-background, #2b2d30);
+  color: var(--vscode-editorHoverWidget-foreground, #dfe1e5);
+  border: 1px solid var(--vscode-editorHoverWidget-border, #4b4d52);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.36);
+}
+
 .ig-icon-btn {
   display: inline-flex;
   align-items: center;
@@ -416,6 +445,7 @@
 }
 
 .ig-tree-name {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }

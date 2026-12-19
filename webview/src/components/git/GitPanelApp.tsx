@@ -22,6 +22,7 @@ import {
 } from '@protocol/messages';
 import { getVsCodeApi } from '../../vscodeApi';
 import { ContextMenu, type ContextMenuEntry, type ContextMenuState } from '../common/ContextMenu';
+import { GlobalTooltip } from '../common/GlobalTooltip';
 import { SplitPane } from '../common/SplitPane';
 import { IdeaDiffView } from '../diff/IdeaDiffView';
 import {
@@ -1044,6 +1045,7 @@ export const GitPanelApp: React.FC = () => {
       />
 
       {toast && <div className={`ig-toast ${toast.level}`}>{toast.message}</div>}
+      <GlobalTooltip />
     </div>
   );
 };

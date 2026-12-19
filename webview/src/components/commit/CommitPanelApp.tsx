@@ -12,6 +12,7 @@ import type {
 import { getVsCodeApi } from '../../vscodeApi';
 import { ContextMenu, type ContextMenuEntry, type ContextMenuState } from '../common/ContextMenu';
 import { FileTree } from '../common/FileTree';
+import { GlobalTooltip } from '../common/GlobalTooltip';
 import { Modal } from '../common/Modal';
 import { Popover } from '../common/Popover';
 import {
@@ -1264,6 +1265,7 @@ export const CommitPanelApp: React.FC = () => {
 
       <ContextMenu menu={contextMenu} onClose={() => setContextMenu(null)} />
       {toast && <div className={`ig-toast ${toast.level}`}>{toast.message}</div>}
+      <GlobalTooltip />
     </div>
   );
 };

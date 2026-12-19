@@ -155,22 +155,37 @@ export const IconBranch: React.FC<IconProps> = ({ size = 14, className, color })
 );
 
 /** Iconic JetBrains IDEA angled bookmark/tag badge icon for branch chips */
-export const IconRefTag: React.FC<IconProps & { secondColor?: string }> = ({
+export const IconRefTag: React.FC<IconProps & { secondColor?: string; outlined?: boolean }> = ({
   size = 12,
   className,
   color,
   secondColor,
+  outlined,
 }) => (
   <svg width={size} height={size} viewBox="0 0 14 14" fill="none" className={className} style={{ flexShrink: 0 }}>
-    <path
-      d="M2.2 2.2H7.2L12.2 7.2L7.2 12.2L2.2 7.2V2.2Z"
-      fill={color || 'currentColor'}
-      fillOpacity={secondColor ? '0.9' : '0.88'}
-    />
-    {secondColor && (
-      <path d="M7.2 2.2L12.2 7.2L7.2 12.2V2.2Z" fill={secondColor} />
+    {outlined ? (
+      <>
+        <path
+          d="M2.2 2.4H6.9L11.8 7.3L7.3 11.8L2.2 6.7V2.4Z"
+          stroke={color || 'currentColor'}
+          strokeWidth="1.25"
+          strokeLinejoin="round"
+        />
+        <circle cx="4.9" cy="5.1" r="0.95" fill={color || 'currentColor'} />
+      </>
+    ) : (
+      <>
+        <path
+          d="M2.2 2.2H7.2L12.2 7.2L7.2 12.2L2.2 7.2V2.2Z"
+          fill={color || 'currentColor'}
+          fillOpacity={secondColor ? '0.9' : '0.88'}
+        />
+        {secondColor && (
+          <path d="M7.2 2.2L12.2 7.2L7.2 12.2V2.2Z" fill={secondColor} />
+        )}
+        <circle cx="5" cy="5" r="1.15" fill="var(--ig-bg)" />
+      </>
     )}
-    <circle cx="5" cy="5" r="1.15" fill="var(--ig-bg)" />
   </svg>
 );
 
@@ -208,6 +223,20 @@ export const IconArrowUp: React.FC<IconProps> = ({ size = 14, className, color }
 export const IconArrowDown: React.FC<IconProps> = ({ size = 14, className, color }) => (
   <svg {...base(size, className, color)}>
     <path d="M8 3V13M8 13L4 9M8 13L12 9" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
+/** Crisp diagonal incoming arrow (↙) matching JetBrains IDEA / JetGit */
+export const IconIncomingArrow: React.FC<IconProps> = ({ size = 11, className, color }) => (
+  <svg {...base(size, className, color)}>
+    <path d="M12.5 3.5L3.5 12.5M3.5 7.5V12.5H8.5" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
+/** Crisp diagonal outgoing arrow (↗) matching JetBrains IDEA / JetGit */
+export const IconOutgoingArrow: React.FC<IconProps> = ({ size = 11, className, color }) => (
+  <svg {...base(size, className, color)}>
+    <path d="M3.5 12.5L12.5 3.5M7.5 3.5H12.5V8.5" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 );
 

@@ -59,6 +59,7 @@ export const UpdateProjectModal: React.FC<{
           key={val}
           style={{
             display: 'flex',
+            alignItems: 'flex-start',
             gap: 8,
             padding: '7px 8px',
             borderRadius: 4,
@@ -70,6 +71,7 @@ export const UpdateProjectModal: React.FC<{
           <input
             type="radio"
             name="updateStrategy"
+            style={{ width: 14, height: 14, marginTop: 2 }}
             checked={strategy === val}
             onChange={() => setStrategy(val)}
           />
@@ -132,6 +134,7 @@ export const ResetModal: React.FC<{
           key={val}
           style={{
             display: 'flex',
+            alignItems: 'flex-start',
             gap: 8,
             padding: '6px 8px',
             borderRadius: 4,
@@ -140,7 +143,13 @@ export const ResetModal: React.FC<{
             background: mode === val ? 'var(--ig-hover)' : 'transparent',
           }}
         >
-          <input type="radio" name="resetMode" checked={mode === val} onChange={() => setMode(val)} />
+          <input
+            type="radio"
+            name="resetMode"
+            style={{ width: 14, height: 14, marginTop: 2 }}
+            checked={mode === val}
+            onChange={() => setMode(val)}
+          />
           <div>
             <div style={{ fontWeight: 600, color: val === 'hard' ? 'var(--ig-status-conflict)' : undefined }}>
               {label}

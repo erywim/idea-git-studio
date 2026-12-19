@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import type { BranchInfo, TagInfo } from '@protocol/messages';
 import {
+  IconBranch,
   IconChevronDown,
   IconChevronLeft,
   IconChevronRight,
@@ -11,6 +12,8 @@ import {
   IconFetch,
   IconFolder,
   IconHistory,
+  IconIncomingArrow,
+  IconOutgoingArrow,
   IconPlus,
   IconRefTag,
   IconSearch,
@@ -262,13 +265,15 @@ export const BranchesPane: React.FC<BranchesPaneProps> = ({
     ]);
   };
 
+  const formatCount = (n: number) => (n > 99 ? '99+' : String(n));
+
   const renderBranchLeaf = (b: BranchInfo, label: string, depth: number, keyPrefix: string) => {
     const isSel = selectedBranch?.fullName === b.fullName;
-    const tagColor = b.isCurrent
+    const iconColor = b.isCurrent
       ? 'var(--ig-ref-head)'
       : b.type === 'remote'
         ? 'var(--ig-ref-remote)'
-        : 'var(--ig-ref-local)';
+        : 'var(--ig-fg-muted)';
 
     return (
       <div
@@ -280,23 +285,39 @@ export const BranchesPane: React.FC<BranchesPaneProps> = ({
         onDoubleClick={() => onNavigateToHash(b.hash)}
         onContextMenu={(e) => openBranchMenu(e, b)}
       >
-        <IconRefTag size={12} color={tagColor} />
+        {b.isCurrent ? (
+          <IconRefTag size={13} color={iconColor} outlined />
+        ) : (
+          <IconBranch size={13} color={iconColor} />
+        )}
         <span className="ig-tree-name">{label}</span>
-        <span className="ig-branch-sync">
-          {b.ahead > 0 && <span className="ig-ahead">↑{b.ahead}</span>}
-          {b.behind > 0 && <span className="ig-behind">↓{b.behind}</span>}
-          <button
-            type="button"
-            className={`ig-branch-fav-btn${b.isFavorite ? ' starred' : ''}`}
-            title={b.isFavorite ? '取消收藏' : '收藏分支'}
-            onClick={(e) => {
-              e.stopPropagation();
-              onBranchAction('toggleFavorite', b);
-            }}
-          >
-            <IconStar size={11} filled={b.isFavorite} />
-          </button>
-        </span>
+        {(b.behind > 0 || b.ahead > 0) && (
+          <span className="ig-branch-sync-inline">
+            {b.behind > 0 && (
+              <span className="ig-sync-badge ig-behind" title={`落后远程 ${b.behind} 个提交`}>
+                <IconIncomingArrow size={11} />
+                <span>{formatCount(b.behind)}</span>
+              </span>
+            )}
+            {b.ahead > 0 && (
+              <span className="ig-sync-badge ig-ahead" title={`领先远程 ${b.ahead} 个提交`}>
+                <IconOutgoingArrow size={11} />
+                <span>{formatCount(b.ahead)}</span>
+              </span>
+            )}
+          </span>
+        )}
+        <button
+          type="button"
+          className={`ig-branch-fav-btn${b.isFavorite ? ' starred' : ''}`}
+          title={b.isFavorite ? '取消收藏' : '收藏分支'}
+          onClick={(e) => {
+            e.stopPropagation();
+            onBranchAction('toggleFavorite', b);
+          }}
+        >
+          <IconStar size={11} filled={b.isFavorite} />
+        </button>
       </div>
     );
   };
@@ -477,6 +498,7 @@ export const BranchesPane: React.FC<BranchesPaneProps> = ({
               <button
                 type="button"
                 className="ig-icon-btn"
+                title="清除搜索"
                 style={{ width: 18, height: 18 }}
                 onClick={() => setSearch('')}
               >

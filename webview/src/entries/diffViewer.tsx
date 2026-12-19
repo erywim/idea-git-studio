@@ -7,6 +7,7 @@ import type {
   DiffWhitespaceMode,
   ExtToDiffViewerMessage,
 } from '@protocol/messages';
+import { GlobalTooltip } from '../components/common/GlobalTooltip';
 import { IdeaDiffView } from '../components/diff/IdeaDiffView';
 import { getVsCodeApi } from '../vscodeApi';
 import '../styles/tokens.css';
@@ -35,23 +36,26 @@ const DiffViewerApp: React.FC = () => {
   }, []);
 
   return (
-    <IdeaDiffView
-      diff={nav?.diff ?? null}
-      layout={layout}
-      files={nav?.files}
-      activeFileIndex={nav?.activeIndex ?? 0}
-      onChangeLayout={(next) => {
-        setLayout(next);
-        post({ type: 'changeLayout', layout: next });
-      }}
-      onChangeWhitespace={(mode: DiffWhitespaceMode) => post({ type: 'changeWhitespace', whitespaceMode: mode })}
-      onSelectFile={(index) =>
-        post({ type: 'selectFile', index, whitespaceMode: nav?.diff.whitespaceMode ?? 'none' })
-      }
-      onOpenSource={(filePath, line) => post({ type: 'openFile', path: filePath, line })}
-      onOpenNativeDiff={() => post({ type: 'openNativeDiff' })}
-      onHunkAction={(action, hunk) => post({ type: 'hunkAction', action, hunk })}
-    />
+    <>
+      <IdeaDiffView
+        diff={nav?.diff ?? null}
+        layout={layout}
+        files={nav?.files}
+        activeFileIndex={nav?.activeIndex ?? 0}
+        onChangeLayout={(next) => {
+          setLayout(next);
+          post({ type: 'changeLayout', layout: next });
+        }}
+        onChangeWhitespace={(mode: DiffWhitespaceMode) => post({ type: 'changeWhitespace', whitespaceMode: mode })}
+        onSelectFile={(index) =>
+          post({ type: 'selectFile', index, whitespaceMode: nav?.diff.whitespaceMode ?? 'none' })
+        }
+        onOpenSource={(filePath, line) => post({ type: 'openFile', path: filePath, line })}
+        onOpenNativeDiff={() => post({ type: 'openNativeDiff' })}
+        onHunkAction={(action, hunk) => post({ type: 'hunkAction', action, hunk })}
+      />
+      <GlobalTooltip />
+    </>
   );
 };
 

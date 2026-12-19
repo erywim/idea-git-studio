@@ -54,11 +54,11 @@ export class BranchPopupService implements vscode.Disposable {
     const repos = this.repoManager.getRepos();
     const prefix = repos.length > 1 ? `${snap.repo.name}: ` : '';
     const syncParts: string[] = [];
-    if (snap.repo.ahead > 0) {
-      syncParts.push(`↑${snap.repo.ahead}`);
-    }
     if (snap.repo.behind > 0) {
-      syncParts.push(`↓${snap.repo.behind}`);
+      syncParts.push(`↙${snap.repo.behind}`);
+    }
+    if (snap.repo.ahead > 0) {
+      syncParts.push(`↗${snap.repo.ahead}`);
     }
     const opBadge = snap.repo.operationState ? ` (${snap.repo.operationState.label})` : '';
     const syncSuffix = syncParts.length > 0 ? ` ${syncParts.join(' ')}` : '';
@@ -378,11 +378,11 @@ export class BranchPopupService implements vscode.Disposable {
 
 function toBranchPickItem(b: BranchInfo, icon: string): BranchQuickPickItem {
   const sync: string[] = [];
-  if (b.ahead > 0) {
-    sync.push(`↑${b.ahead}`);
-  }
   if (b.behind > 0) {
-    sync.push(`↓${b.behind}`);
+    sync.push(`↙${b.behind}`);
+  }
+  if (b.ahead > 0) {
+    sync.push(`↗${b.ahead}`);
   }
   return {
     label: `$(${icon}) ${b.name}`,

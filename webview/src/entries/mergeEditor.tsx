@@ -5,6 +5,7 @@ import type {
   MergeEditorToExtMessage,
   MergeFilePayload,
 } from '@protocol/messages';
+import { GlobalTooltip } from '../components/common/GlobalTooltip';
 import { ThreePaneMergeView } from '../components/merge/ThreePaneMergeView';
 import { getVsCodeApi } from '../vscodeApi';
 import '../styles/tokens.css';
@@ -31,15 +32,18 @@ const MergeEditorApp: React.FC = () => {
   }, []);
 
   return (
-    <ThreePaneMergeView
-      payload={payload}
-      onSelectFile={(index) => post({ type: 'selectFile', index })}
-      onSaveAndMarkResolved={(content, nextAfter) =>
-        post({ type: 'saveAndMarkResolved', content, nextAfter })
-      }
-      onAcceptSide={(side) => post({ type: 'acceptSide', side })}
-      onOpenVscodeMergeEditor={() => post({ type: 'openVscodeMergeEditor' })}
-    />
+    <>
+      <ThreePaneMergeView
+        payload={payload}
+        onSelectFile={(index) => post({ type: 'selectFile', index })}
+        onSaveAndMarkResolved={(content, nextAfter) =>
+          post({ type: 'saveAndMarkResolved', content, nextAfter })
+        }
+        onAcceptSide={(side) => post({ type: 'acceptSide', side })}
+        onOpenVscodeMergeEditor={() => post({ type: 'openVscodeMergeEditor' })}
+      />
+      <GlobalTooltip />
+    </>
   );
 };
 
