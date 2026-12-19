@@ -1,0 +1,152 @@
+:root {
+  --ig-bg: var(--vscode-panel-background, var(--vscode-editor-background, #1e1f22));
+  --ig-surface: var(--vscode-sideBar-background, #2b2d30);
+  --ig-editor-bg: var(--vscode-editor-background, #1e1f22);
+  --ig-fg: var(--vscode-foreground, #bcbec4);
+  --ig-fg-muted: var(--vscode-descriptionForeground, #868a91);
+  --ig-fg-subtle: var(--vscode-disabledForeground, #6f737a);
+  --ig-border: var(--vscode-panel-border, rgba(128, 128, 128, 0.25));
+  --ig-border-subtle: rgba(128, 128, 128, 0.14);
+
+  --ig-hover: var(--vscode-list-hoverBackground, rgba(255, 255, 255, 0.06));
+  --ig-selection: var(--vscode-list-activeSelectionBackground, #2e436e);
+  --ig-selection-fg: var(--vscode-list-activeSelectionForeground, #ffffff);
+  --ig-inactive-selection: var(--vscode-list-inactiveSelectionBackground, rgba(46, 67, 110, 0.5));
+  --ig-focus: var(--vscode-focusBorder, #3574f0);
+
+  --ig-input-bg: var(--vscode-input-background, #2b2d30);
+  --ig-input-fg: var(--vscode-input-foreground, #dfe1e5);
+  --ig-input-border: var(--vscode-input-border, rgba(128, 128, 128, 0.35));
+
+  --ig-btn-bg: var(--vscode-button-background, #3574f0);
+  --ig-btn-hover: var(--vscode-button-hoverBackground, #366acf);
+  --ig-btn-fg: var(--vscode-button-foreground, #ffffff);
+  --ig-btn-sec-bg: var(--vscode-button-secondaryBackground, rgba(128, 128, 128, 0.2));
+  --ig-btn-sec-hover: var(--vscode-button-secondaryHoverBackground, rgba(128, 128, 128, 0.32));
+  --ig-btn-sec-fg: var(--vscode-button-secondaryForeground, #dfe1e5);
+
+  --ig-menu-bg: var(--vscode-menu-background, #2b2d30);
+  --ig-menu-fg: var(--vscode-menu-foreground, #dfe1e5);
+  --ig-menu-border: var(--vscode-menu-border, rgba(128, 128, 128, 0.35));
+  --ig-menu-sel-bg: var(--vscode-menu-selectionBackground, #2e436e);
+  --ig-menu-sel-fg: var(--vscode-menu-selectionForeground, #ffffff);
+
+  --ig-font-ui: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif);
+  --ig-font-mono: var(--vscode-editor-font-family, 'JetBrains Mono', Menlo, Monaco, Consolas, monospace);
+  --ig-font-size: 12px;
+  --ig-mono-size: 12px;
+
+  /* IDEA 2025 Semantic Git File Colors (Dark defaults) */
+  --ig-status-added: #6aab73;
+  --ig-status-modified: #6897bb;
+  --ig-status-deleted: #858991;
+  --ig-status-renamed: #b085d1;
+  --ig-status-untracked: #d1675a;
+  --ig-status-conflict: #f75464;
+
+  /* IDEA Ref Chips */
+  --ig-ref-head: #e5b567;
+  --ig-ref-local: #57965c;
+  --ig-ref-remote: #9a77e6;
+  --ig-ref-tag: #739ad6;
+  --ig-ref-stash: #3aa8b0;
+  --ig-ref-bg: rgba(128, 128, 128, 0.16);
+  --ig-ref-border: rgba(128, 128, 128, 0.34);
+
+  /* IDEA Diff Highlighting */
+  --ig-diff-add-bg: rgba(73, 156, 84, 0.19);
+  --ig-diff-add-word: rgba(73, 156, 84, 0.44);
+  --ig-diff-add-gutter: #499c54;
+  --ig-diff-del-bg: rgba(201, 79, 79, 0.19);
+  --ig-diff-del-word: rgba(201, 79, 79, 0.44);
+  --ig-diff-del-gutter: #c94f4f;
+  --ig-diff-mod-bg: rgba(56, 122, 224, 0.17);
+  --ig-diff-mod-word: rgba(56, 122, 224, 0.42);
+  --ig-diff-mod-gutter: #387ae0;
+  --ig-diff-conflict-bg: rgba(247, 84, 100, 0.24);
+  --ig-diff-conflict-gutter: #f75464;
+
+  /* Syntax Highlighting (Dark defaults) */
+  --ig-tok-keyword: #cf8e6d;
+  --ig-tok-string: #6aab73;
+  --ig-tok-number: #2aacb8;
+  --ig-tok-comment: #7a7e85;
+  --ig-tok-type: #c77dbb;
+  --ig-tok-fn: #56a8f5;
+  --ig-tok-prop: #bcbec4;
+  --ig-tok-tag: #d5b778;
+}
+
+body.vscode-light {
+  --ig-border-subtle: rgba(0, 0, 0, 0.08);
+  --ig-status-added: #067d17;
+  --ig-status-modified: #0033b3;
+  --ig-status-deleted: #7a7a7a;
+  --ig-status-renamed: #871094;
+  --ig-status-untracked: #b5200d;
+  --ig-status-conflict: #d1242f;
+
+  --ig-ref-head: #c27d0e;
+  --ig-ref-local: #2e7d32;
+  --ig-ref-remote: #6f42c1;
+  --ig-ref-tag: #1f6feb;
+  --ig-ref-stash: #0e7c86;
+  --ig-ref-bg: rgba(0, 0, 0, 0.05);
+  --ig-ref-border: rgba(0, 0, 0, 0.16);
+
+  --ig-diff-add-bg: rgba(46, 160, 67, 0.14);
+  --ig-diff-add-word: rgba(46, 160, 67, 0.34);
+  --ig-diff-del-bg: rgba(207, 34, 46, 0.13);
+  --ig-diff-del-word: rgba(207, 34, 46, 0.32);
+  --ig-diff-mod-bg: rgba(9, 105, 218, 0.11);
+  --ig-diff-mod-word: rgba(9, 105, 218, 0.28);
+  --ig-diff-conflict-bg: rgba(207, 34, 46, 0.18);
+
+  --ig-tok-keyword: #0033b3;
+  --ig-tok-string: #067d17;
+  --ig-tok-number: #1750eb;
+  --ig-tok-comment: #8c8c8c;
+  --ig-tok-type: #7a3e9d;
+  --ig-tok-fn: #00627a;
+  --ig-tok-prop: #24292f;
+  --ig-tok-tag: #0033b3;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--ig-bg);
+  color: var(--ig-fg);
+  font-family: var(--ig-font-ui);
+  font-size: var(--ig-font-size);
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+}
+
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--vscode-scrollbarSlider-background, rgba(121, 121, 121, 0.35));
+  border-radius: 5px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--vscode-scrollbarSlider-hoverBackground, rgba(121, 121, 121, 0.6));
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}

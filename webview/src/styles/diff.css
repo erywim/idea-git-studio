@@ -1,0 +1,284 @@
+/* IntelliJ IDEA-Style Side-by-Side & Unified Diff Viewer */
+
+.ig-diff-root {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background: var(--ig-editor-bg);
+  overflow: hidden;
+}
+
+.ig-diff-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 8px;
+  background: var(--ig-bg);
+  border-bottom: 1px solid var(--ig-border);
+  flex-shrink: 0;
+  overflow-x: auto;
+}
+
+.ig-diff-toolbar-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--ig-border);
+  margin: 0 3px;
+  flex-shrink: 0;
+}
+
+.ig-diff-file-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ig-diff-counter {
+  font-size: 11px;
+  color: var(--ig-fg-muted);
+  font-variant-numeric: tabular-nums;
+  padding: 0 4px;
+  white-space: nowrap;
+}
+
+.ig-diff-headers {
+  display: grid;
+  grid-template-columns: 1fr 28px 1fr;
+  height: 24px;
+  background: var(--ig-surface);
+  border-bottom: 1px solid var(--ig-border);
+  font-size: 11px;
+  color: var(--ig-fg-muted);
+  flex-shrink: 0;
+}
+
+.ig-diff-headers.unified {
+  grid-template-columns: 1fr;
+}
+
+.ig-diff-pane-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ig-diff-body {
+  flex: 1;
+  overflow: auto;
+  position: relative;
+  font-family: var(--ig-font-mono);
+  font-size: var(--ig-mono-size);
+  line-height: 20px;
+  background: var(--ig-editor-bg);
+}
+
+/* Side-by-Side Grid */
+.ig-diff-sbs-container {
+  position: relative;
+  min-width: 100%;
+  width: max-content;
+}
+
+.ig-diff-sbs-container.wrap {
+  width: 100%;
+}
+
+.ig-diff-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 28px minmax(0, 1fr);
+  min-height: 20px;
+}
+
+.ig-diff-row.active-hunk-start {
+  box-shadow: inset 0 1px 0 var(--ig-focus);
+}
+
+.ig-diff-cell {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  border-bottom: 1px solid transparent;
+}
+
+.ig-diff-lno {
+  width: 46px;
+  padding: 0 8px 0 4px;
+  text-align: right;
+  color: var(--ig-fg-subtle);
+  user-select: none;
+  flex-shrink: 0;
+  font-size: 11px;
+  border-right: 1px solid var(--ig-border-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.ig-diff-code {
+  flex: 1;
+  padding: 0 10px;
+  white-space: pre;
+  tab-size: 4;
+  min-width: 0;
+}
+
+.ig-diff-sbs-container.wrap .ig-diff-code,
+.ig-diff-unified.wrap .ig-diff-code {
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.ig-diff-cell.added {
+  background: var(--ig-diff-add-bg);
+}
+.ig-diff-cell.deleted {
+  background: var(--ig-diff-del-bg);
+}
+.ig-diff-cell.modified {
+  background: var(--ig-diff-mod-bg);
+}
+.ig-diff-cell.empty {
+  background: repeating-linear-gradient(
+    -45deg,
+    transparent,
+    transparent 5px,
+    rgba(128, 128, 128, 0.06) 5px,
+    rgba(128, 128, 128, 0.06) 10px
+  );
+}
+
+.ig-diff-word-add {
+  background: var(--ig-diff-add-word);
+  border-radius: 2px;
+}
+.ig-diff-word-del {
+  background: var(--ig-diff-del-word);
+  border-radius: 2px;
+}
+.ig-diff-word-mod {
+  background: var(--ig-diff-mod-word);
+  border-radius: 2px;
+}
+
+/* Center IDEA Connector Gutter */
+.ig-diff-gutter-col {
+  position: relative;
+  background: var(--ig-surface);
+  border-left: 1px solid var(--ig-border-subtle);
+  border-right: 1px solid var(--ig-border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ig-diff-connector-svg {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 28px;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.ig-hunk-gutter-btn {
+  position: relative;
+  z-index: 4;
+  width: 20px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  background: var(--ig-menu-bg);
+  color: var(--ig-fg);
+  border: 1px solid var(--ig-border);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  line-height: 1;
+}
+.ig-hunk-gutter-btn:hover {
+  background: var(--ig-focus);
+  color: #fff;
+  border-color: var(--ig-focus);
+}
+
+/* Collapsed Context Bar */
+.ig-diff-collapse-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 24px;
+  background: var(--ig-surface);
+  border-top: 1px solid var(--ig-border-subtle);
+  border-bottom: 1px solid var(--ig-border-subtle);
+  color: var(--ig-fg-muted);
+  font-family: var(--ig-font-ui);
+  font-size: 11px;
+  user-select: none;
+}
+
+.ig-diff-collapse-btn {
+  border: none;
+  background: transparent;
+  color: var(--ig-focus);
+  cursor: pointer;
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 3px;
+}
+.ig-diff-collapse-btn:hover {
+  background: var(--ig-hover);
+}
+
+/* Unified Mode */
+.ig-diff-unified-row {
+  display: flex;
+  align-items: stretch;
+  min-height: 20px;
+}
+
+.ig-diff-unified-sign {
+  width: 18px;
+  text-align: center;
+  user-select: none;
+  flex-shrink: 0;
+  font-weight: 600;
+}
+
+.ig-diff-unified-row.added {
+  background: var(--ig-diff-add-bg);
+}
+.ig-diff-unified-row.added .ig-diff-unified-sign {
+  color: var(--ig-diff-add-gutter);
+}
+
+.ig-diff-unified-row.deleted {
+  background: var(--ig-diff-del-bg);
+}
+.ig-diff-unified-row.deleted .ig-diff-unified-sign {
+  color: var(--ig-diff-del-gutter);
+}
+
+/* Syntax Token Classes */
+.tok-keyword { color: var(--ig-tok-keyword); }
+.tok-string { color: var(--ig-tok-string); }
+.tok-number { color: var(--ig-tok-number); }
+.tok-comment { color: var(--ig-tok-comment); font-style: italic; }
+.tok-type { color: var(--ig-tok-type); }
+.tok-fn { color: var(--ig-tok-fn); }
+.tok-tag { color: var(--ig-tok-tag); }
