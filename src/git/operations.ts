@@ -76,9 +76,45 @@ export class GitOperations {
     await this.cli.exec(['fetch', '--all', '--prune'], { cwd: repoRoot });
   }
 
-  async pull(repoRoot: string, rebase = false): Promise<void> {
-    const args = rebase ? ['pull', '--rebase'] : ['pull'];
-    await this.cli.exec(args, { cwd: repoRoot });
+  async pull(
+    repoRoot: string,
+    rebase = false,
+    callbacks: OperationCallbacks = {}
+  ): Promise<void> {
+    const args = rebase ? ['pull', '--rebase'] : ['pull', '--no-rebase'];
+    try {
+      await this.cli.exec(args, { cwd: repoRoot });
+    } catch (error) {
+      if (isMergeConflictError(error)) {
+        const unmerged = await this.getUnmergedFiles(repoRoot);
+        if (callbacks.onConflictsDetected) {
+          await callbacks.onConflictsDetected(unmerged);
+        }
+        throw error;
+      }
+
+      if (isLocalChangesOverwriteError(error) && callbacks.confirmStashAndRetry) {
+        const label = rebase ? '变基拉取 (Pull --rebase)' : '拉取合并 (Pull)';
+        const ok = await callbacks.confirmStashAndRetry(label);
+        if (ok) {
+          await this.cli.exec(['stash', 'push', '-m', `IDEA Git smart pull ${new Date().toISOString()}`], {
+            cwd: repoRoot,
+          });
+          try {
+            await this.cli.exec(args, { cwd: repoRoot });
+            await this.cli.exec(['stash', 'pop'], { cwd: repoRoot });
+            return;
+          } catch (retryErr) {
+            if (isMergeConflictError(retryErr) && callbacks.onConflictsDetected) {
+              const unmerged = await this.getUnmergedFiles(repoRoot);
+              await callbacks.onConflictsDetected(unmerged);
+            }
+            throw retryErr;
+          }
+        }
+      }
+      throw error;
+    }
   }
 
   async push(

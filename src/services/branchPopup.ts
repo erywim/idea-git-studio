@@ -213,6 +213,10 @@ export class BranchPopupService implements vscode.Disposable {
   ): Promise<void> {
     const actions: Array<vscode.QuickPickItem & { id: string }> = [];
 
+    if (branch.isCurrent) {
+      actions.push({ label: '$(repo-pull) 更新 (拉取 / Rebase)...', id: 'update' });
+      actions.push({ label: '$(repo-push) 推送 (Push)...', id: 'push' });
+    }
     if (!branch.isCurrent) {
       actions.push({ label: '$(git-branch) 签出 (Checkout)', id: 'checkout' });
     }
@@ -247,6 +251,12 @@ export class BranchPopupService implements vscode.Disposable {
     const opCb = this.callbacks.buildOpCallbacks(repoRoot);
     try {
       switch (chosen.id) {
+        case 'update':
+          await vscode.commands.executeCommand('ideaGit.pull');
+          break;
+        case 'push':
+          this.callbacks.onOpenPushDialog();
+          break;
         case 'checkout': {
           const target = await this.ops.checkoutBranch(repoRoot, branch.name, branch.type, opCb);
           await this.stateService.recordRecentBranch(repoId, 'local', target);

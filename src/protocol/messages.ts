@@ -375,7 +375,7 @@ export type GitPanelToExtMessage =
   /* Branch operations */
   | { type: 'branchAction'; action: 'checkout' | 'newBranchFrom' | 'checkoutAndRebase' | 'rebaseOnto' | 'mergeIntoCurrent' | 'rename' | 'delete' | 'push' | 'pull' | 'fetch' | 'toggleFavorite' | 'compareWithCurrent' | 'showDiffWithWorking'; branch: BranchInfo }
   | { type: 'fetchAll' }
-  | { type: 'pullCurrent' }
+  | { type: 'pullCurrent'; rebase?: boolean }
   | { type: 'openPushDialog' }
   | { type: 'executePush'; localBranch: string; remoteName: string; remoteBranch: string; forceWithLease: boolean; pushTags: boolean }
   | { type: 'createBranch'; baseRef: string; name: string; checkout: boolean; fromRemote?: boolean }

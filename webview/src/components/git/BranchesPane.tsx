@@ -198,7 +198,7 @@ export const BranchesPane: React.FC<BranchesPaneProps> = ({
       { type: 'separator' },
       ...(b.isCurrent
         ? [
-            { id: 'pull', label: '更新 / 拉取 (Pull)', onClick: () => onBranchAction('pull', b) },
+            { id: 'pull', label: '更新 (拉取 / Rebase)...', onClick: () => onBranchAction('pull', b) },
             { id: 'push', label: '推送 (Push)...', onClick: () => onBranchAction('push', b) },
           ]
         : []),

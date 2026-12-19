@@ -14,6 +14,7 @@ import {
   type LogFilter,
 } from '../protocol/messages';
 import { BlameController } from '../services/blameController';
+import { promptUpdateStrategy } from '../services/pullPrompt';
 import { WorkspaceStateService } from '../services/workspaceState';
 import { DiffPanelManager } from './diffPanelManager';
 import { buildWebviewHtml } from './html';
@@ -422,12 +423,24 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
           if (!repo) {
             return;
           }
+          let isRebase = msg.rebase;
+          if (isRebase === undefined) {
+            const currentBranch = await this.ops.getCurrentBranch(repo.rootPath);
+            const strategy = await promptUpdateStrategy(currentBranch || undefined);
+            if (!strategy) {
+              return;
+            }
+            isRebase = strategy === 'rebase';
+          }
           await vscode.window.withProgress(
-            { location: vscode.ProgressLocation.Notification, title: '正在拉取更新...' },
-            () => this.ops.pull(repo.rootPath, false)
+            {
+              location: vscode.ProgressLocation.Notification,
+              title: isRebase ? '正在变基拉取 (Pull --rebase)...' : '正在拉取并合并 (Pull)...',
+            },
+            () => this.ops.pull(repo.rootPath, isRebase, this.hooks.buildOpCallbacks(repo.rootPath))
           );
           await this.hooks.onMutated();
-          this.post({ type: 'toast', level: 'info', message: '拉取完成。' });
+          this.post({ type: 'toast', level: 'info', message: isRebase ? '变基拉取完成。' : '拉取合并完成。' });
           break;
         }
         case 'openPushDialog': {
@@ -785,9 +798,20 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
         break;
       }
       case 'pull': {
-        await this.ops.pull(repoRoot, false);
+        const strategy = await promptUpdateStrategy(branch.name);
+        if (!strategy) {
+          return;
+        }
+        const isRebase = strategy === 'rebase';
+        await vscode.window.withProgress(
+          {
+            location: vscode.ProgressLocation.Notification,
+            title: isRebase ? '正在变基拉取 (Pull --rebase)...' : '正在拉取并合并 (Pull)...',
+          },
+          () => this.ops.pull(repoRoot, isRebase, opCb)
+        );
         await this.hooks.onMutated();
-        this.post({ type: 'toast', level: 'info', message: '拉取完成。' });
+        this.post({ type: 'toast', level: 'info', message: isRebase ? '变基拉取完成。' : '拉取合并完成。' });
         break;
       }
       case 'fetch': {

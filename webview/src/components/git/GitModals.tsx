@@ -3,6 +3,86 @@ import type { InteractiveRebaseEntry, PushPreviewPayload, RemoteInfo } from '@pr
 import { Modal } from '../common/Modal';
 import { IconArrowDown, IconArrowUp, IconTrash } from '../icons/IdeaIcons';
 
+/* ==================== Update Project (Pull / Rebase) Modal ==================== */
+
+export const UpdateProjectModal: React.FC<{
+  open: boolean;
+  branchName: string;
+  upstream?: string;
+  onClose: () => void;
+  onConfirm: (rebase: boolean) => void;
+}> = ({ open, branchName, upstream, onClose, onConfirm }) => {
+  const [strategy, setStrategy] = useState<'merge' | 'rebase'>('merge');
+
+  return (
+    <Modal
+      open={open}
+      title={`更新项目 / 分支 (${branchName})`}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="ig-btn ig-btn-secondary" onClick={onClose}>
+            取消
+          </button>
+          <button
+            type="button"
+            className="ig-btn ig-btn-primary"
+            onClick={() => {
+              onConfirm(strategy === 'rebase');
+              onClose();
+            }}
+          >
+            {strategy === 'rebase' ? '变基拉取 (Rebase)' : '拉取合并 (Merge)'}
+          </button>
+        </>
+      }
+    >
+      <div style={{ marginBottom: 10, fontSize: 12, color: 'var(--ig-fg-muted)' }}>
+        当前分支: <strong>{branchName}</strong>
+        {upstream ? ` ← ${upstream}` : ''}
+      </div>
+      {(
+        [
+          [
+            'merge',
+            '拉取并合并 (Merge)',
+            '将远程传入的更改合并到当前分支 (git pull --no-rebase)。',
+          ],
+          [
+            'rebase',
+            '变基拉取 (Rebase)',
+            '将当前分支的本地提交变基到远程传入更改之上，保持线性历史 (git pull --rebase)。',
+          ],
+        ] as const
+      ).map(([val, label, desc]) => (
+        <label
+          key={val}
+          style={{
+            display: 'flex',
+            gap: 8,
+            padding: '7px 8px',
+            borderRadius: 4,
+            cursor: 'pointer',
+            marginBottom: 4,
+            background: strategy === val ? 'var(--ig-hover)' : 'transparent',
+          }}
+        >
+          <input
+            type="radio"
+            name="updateStrategy"
+            checked={strategy === val}
+            onChange={() => setStrategy(val)}
+          />
+          <div>
+            <div style={{ fontWeight: 600 }}>{label}</div>
+            <div style={{ fontSize: 11, color: 'var(--ig-fg-muted)' }}>{desc}</div>
+          </div>
+        </label>
+      ))}
+    </Modal>
+  );
+};
+
 /* ==================== Reset Branch Modal ==================== */
 
 export const ResetModal: React.FC<{

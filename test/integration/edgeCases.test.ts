@@ -165,4 +165,67 @@ describe('Edge Cases: Empty Repo, Detached HEAD, Binary Diff, Single-Hunk Revert
     assert.ok(uniquePaths.has('shared.go'));
     assert.ok(uniquePaths.has('only-feat.go'));
   });
+
+  it('supports both merge pull (--no-rebase) and rebase pull (--rebase) explicitly', async () => {
+    const bare = path.join(tmpDir, 'pull-remote.git');
+    const cloneA = path.join(tmpDir, 'pull-a');
+    const cloneB = path.join(tmpDir, 'pull-b');
+    await cli.exec(['init', '--bare', bare], { cwd: tmpDir });
+    await cli.exec(['clone', bare, cloneA], { cwd: tmpDir });
+    await cli.exec(['config', 'user.name', 'A'], { cwd: cloneA });
+    await cli.exec(['config', 'user.email', 'a@test.com'], { cwd: cloneA });
+    await fs.writeFile(path.join(cloneA, 'base.txt'), 'v1\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: cloneA });
+    await cli.exec(['commit', '-m', 'init'], { cwd: cloneA });
+    await cli.exec(['branch', '-M', 'main'], { cwd: cloneA });
+    await cli.exec(['push', '-u', 'origin', 'main'], { cwd: cloneA });
+
+    await cli.exec(['clone', bare, cloneB], { cwd: tmpDir });
+    await cli.exec(['config', 'user.name', 'B'], { cwd: cloneB });
+    await cli.exec(['config', 'user.email', 'b@test.com'], { cwd: cloneB });
+
+    // Diverge: A pushes remote-1, B commits local-1
+    await fs.writeFile(path.join(cloneA, 'remote1.txt'), 'r1\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: cloneA });
+    await cli.exec(['commit', '-m', 'remote-1'], { cwd: cloneA });
+    await cli.exec(['push'], { cwd: cloneA });
+
+    await fs.writeFile(path.join(cloneB, 'local1.txt'), 'l1\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: cloneB });
+    await cli.exec(['commit', '-m', 'local-1'], { cwd: cloneB });
+
+    // 1. Rebase pull -> linear history (1 parent on HEAD)
+    await ops.pull(cloneB, true);
+    const afterRebase = await loadCommitLog(
+      cli,
+      cloneB,
+      { ...DEFAULT_LOG_FILTER, branchPreset: 'head' },
+      5,
+      { headHash: '', remoteNames: new Set(['origin']), locale: 'zh-CN' }
+    );
+    assert.equal(afterRebase.rows[0].subject, 'local-1');
+    assert.equal(afterRebase.rows[0].parents.length, 1);
+    await cli.exec(['push'], { cwd: cloneB });
+
+    // 2. Diverge again and run Merge pull -> merge commit (2 parents on HEAD)
+    await cli.exec(['pull', '--rebase'], { cwd: cloneA });
+    await fs.writeFile(path.join(cloneA, 'remote2.txt'), 'r2\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: cloneA });
+    await cli.exec(['commit', '-m', 'remote-2'], { cwd: cloneA });
+    await cli.exec(['push'], { cwd: cloneA });
+
+    await fs.writeFile(path.join(cloneB, 'local2.txt'), 'l2\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: cloneB });
+    await cli.exec(['commit', '-m', 'local-2'], { cwd: cloneB });
+
+    await ops.pull(cloneB, false);
+    const afterMerge = await loadCommitLog(
+      cli,
+      cloneB,
+      { ...DEFAULT_LOG_FILTER, branchPreset: 'head' },
+      5,
+      { headHash: '', remoteNames: new Set(['origin']), locale: 'zh-CN' }
+    );
+    assert.equal(afterMerge.rows[0].parents.length, 2);
+  });
 });

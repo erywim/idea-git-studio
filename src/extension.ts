@@ -6,6 +6,7 @@ import { buildRemoteLink } from './git/remoteUrl';
 import { RepoManager } from './git/repoManager';
 import { BlameController } from './services/blameController';
 import { BranchPopupService } from './services/branchPopup';
+import { promptUpdateStrategy } from './services/pullPrompt';
 import { WorkspaceStateService } from './services/workspaceState';
 import { CommitViewProvider } from './views/commitViewProvider';
 import { DiffPanelManager } from './views/diffPanelManager';
@@ -245,15 +246,25 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       if (!repo) {
         return;
       }
+      const currentBranch = await ops.getCurrentBranch(repo.rootPath);
+      const strategy = await promptUpdateStrategy(currentBranch || undefined);
+      if (!strategy) {
+        return;
+      }
+      const isRebase = strategy === 'rebase';
       try {
         await vscode.window.withProgress(
-          { location: vscode.ProgressLocation.Notification, title: '正在拉取更新...' },
-          () => ops.pull(repo.rootPath, false)
+          {
+            location: vscode.ProgressLocation.Notification,
+            title: isRebase ? '正在变基拉取 (Pull --rebase)...' : '正在拉取并合并 (Pull)...',
+          },
+          () => ops.pull(repo.rootPath, isRebase, buildOpCallbacks(repo.rootPath))
         );
         await refreshAllViews();
-        vscode.window.showInformationMessage('拉取更新完成。');
+        vscode.window.showInformationMessage(isRebase ? '变基拉取完成。' : '拉取合并完成。');
       } catch (err) {
-        vscode.window.showErrorMessage(`拉取失败：${getGitErrorMessage(err)}`);
+        vscode.window.showErrorMessage(`更新失败：${getGitErrorMessage(err)}`);
+        await refreshAllViews();
       }
     }),
     vscode.commands.registerCommand('ideaGit.push', () => gitPanelProvider.openPushDialog()),

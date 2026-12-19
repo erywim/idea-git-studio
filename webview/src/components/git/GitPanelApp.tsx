@@ -25,6 +25,7 @@ import { ContextMenu, type ContextMenuEntry, type ContextMenuState } from '../co
 import { SplitPane } from '../common/SplitPane';
 import { IdeaDiffView } from '../diff/IdeaDiffView';
 import {
+  IconArrowDown,
   IconClose,
   IconCompare,
   IconConsole,
@@ -46,6 +47,7 @@ import {
   PushDialogModal,
   RemotesModal,
   ResetModal,
+  UpdateProjectModal,
 } from './GitModals';
 import { LogToolbar } from './LogToolbar';
 
@@ -126,6 +128,7 @@ export const GitPanelApp: React.FC = () => {
   const [diffWhitespace, setDiffWhitespace] = useState<DiffWhitespaceMode>('none');
 
   // Modals state
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [resetModal, setResetModal] = useState<{ hash: string; subject: string } | null>(null);
   const [newBranchModal, setNewBranchModal] = useState<{ baseRef: string; fromRemote?: boolean } | null>(null);
   const [newTagModal, setNewTagModal] = useState<{ hash: string } | null>(null);
@@ -602,6 +605,14 @@ export const GitPanelApp: React.FC = () => {
         <button
           type="button"
           className="ig-icon-btn"
+          title="更新项目 (拉取 / Rebase)..."
+          onClick={() => setUpdateModalOpen(true)}
+        >
+          <IconArrowDown size={14} />
+        </button>
+        <button
+          type="button"
+          className="ig-icon-btn"
           title="推送 (Push)..."
           onClick={() => post({ type: 'openPushDialog' })}
         >
@@ -923,9 +934,13 @@ export const GitPanelApp: React.FC = () => {
                       updateLogFilter(activeTab.id, nextFilter, true);
                     }}
                     onNavigateToHash={(hash) => navigateToHashOrRef(activeTab.id, hash)}
-                    onBranchAction={(action, branch) =>
-                      post({ type: 'branchAction', action, branch })
-                    }
+                    onBranchAction={(action, branch) => {
+                      if (action === 'pull') {
+                        setUpdateModalOpen(true);
+                        return;
+                      }
+                      post({ type: 'branchAction', action, branch });
+                    }}
                     onTagAction={(action, tag) => post({ type: 'tagAction', action, tag })}
                     onNewBranchClick={() =>
                       setNewBranchModal({
@@ -952,6 +967,14 @@ export const GitPanelApp: React.FC = () => {
 
       {/* Portal Context Menu, Modals & Toast */}
       <ContextMenu menu={contextMenu} onClose={() => setContextMenu(null)} />
+
+      <UpdateProjectModal
+        open={updateModalOpen}
+        branchName={activeRepo?.headBranch ?? 'HEAD'}
+        upstream={activeRepo?.upstream}
+        onClose={() => setUpdateModalOpen(false)}
+        onConfirm={(rebase) => post({ type: 'pullCurrent', rebase })}
+      />
 
       <ResetModal
         open={Boolean(resetModal)}
