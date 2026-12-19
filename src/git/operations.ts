@@ -1,0 +1,1051 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import type { Locale } from '../i18n';
+import type {
+  BranchComparePayload,
+  ChangedFile,
+  DiffHunk,
+  InteractiveRebaseEntry,
+  PushPreviewPayload,
+} from '../protocol/messages';
+import {
+  GitCli,
+  GitCommandError,
+  isLocalChangesOverwriteError,
+  isMergeConflictError,
+  isUntrackedOverwriteError,
+  parseUntrackedOverwriteFiles,
+} from './cli';
+import { loadRefRangeFiles, loadWorkingPairContents } from './details';
+import { buildSingleHunkPatch } from './diffEngine';
+import { decorateLogRows, parseLogOutput } from './log';
+import { loadWorkingTreeStatus, readShelfPatch, removeShelfEntry, saveShelf } from './status';
+
+export type SmartCheckoutChoice = 'backup' | 'stash' | 'cancel';
+
+export interface OperationCallbacks {
+  confirmUntrackedBackup?: (files: string[]) => Promise<boolean>;
+  confirmStashAndRetry?: (actionLabel: string) => Promise<boolean>;
+  confirmForceDeleteBranch?: (branchName: string, reason: string) => Promise<boolean>;
+  onConflictsDetected?: (conflictedFiles: string[]) => Promise<void>;
+}
+
+export class GitOperations {
+  constructor(private readonly cli: GitCli) {}
+
+  async getCurrentBranch(repoRoot: string): Promise<string> {
+    const res = await this.cli.exec(['branch', '--show-current'], {
+      cwd: repoRoot,
+      silent: true,
+      allowNonZero: true,
+    });
+    return res.stdout.trim();
+  }
+
+  async hasLocalBranch(repoRoot: string, branchName: string): Promise<boolean> {
+    const res = await this.cli.exec(['show-ref', '--verify', '--quiet', `refs/heads/${branchName}`], {
+      cwd: repoRoot,
+      silent: true,
+      allowNonZero: true,
+    });
+    return res.exitCode === 0;
+  }
+
+  async hasRemoteTrackingBranch(repoRoot: string, remoteBranch: string): Promise<boolean> {
+    const res = await this.cli.exec(
+      ['show-ref', '--verify', '--quiet', `refs/remotes/${remoteBranch}`],
+      { cwd: repoRoot, silent: true, allowNonZero: true }
+    );
+    return res.exitCode === 0;
+  }
+
+  async getUnmergedFiles(repoRoot: string): Promise<string[]> {
+    const res = await this.cli.exec(['diff', '--name-only', '--diff-filter=U'], {
+      cwd: repoRoot,
+      silent: true,
+      allowNonZero: true,
+    });
+    return res.stdout
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+  }
+
+  async fetchAll(repoRoot: string): Promise<void> {
+    await this.cli.exec(['fetch', '--all', '--prune'], { cwd: repoRoot });
+  }
+
+  async pull(repoRoot: string, rebase = false): Promise<void> {
+    const args = rebase ? ['pull', '--rebase'] : ['pull'];
+    await this.cli.exec(args, { cwd: repoRoot });
+  }
+
+  async push(
+    repoRoot: string,
+    options: {
+      remoteName?: string;
+      localBranch?: string;
+      remoteBranch?: string;
+      forceWithLease?: boolean;
+      pushTags?: boolean;
+      setUpstream?: boolean;
+    } = {}
+  ): Promise<void> {
+    const args = ['push'];
+    if (options.forceWithLease) {
+      args.push('--force-with-lease');
+    }
+    if (options.setUpstream) {
+      args.push('-u');
+    }
+    if (options.remoteName) {
+      args.push(options.remoteName);
+      if (options.localBranch) {
+        const refspec =
+          options.remoteBranch && options.remoteBranch !== options.localBranch
+            ? `${options.localBranch}:${options.remoteBranch}`
+            : options.localBranch;
+        args.push(refspec);
+      }
+    }
+    await this.cli.exec(args, { cwd: repoRoot });
+
+    if (options.pushTags) {
+      await this.cli.exec(['push', options.remoteName || 'origin', '--tags'], { cwd: repoRoot });
+    }
+  }
+
+  async getPushPreview(
+    repoId: string,
+    repoRoot: string,
+    remoteNames: Set<string>
+  ): Promise<PushPreviewPayload> {
+    const localBranch = (await this.getCurrentBranch(repoRoot)) || 'HEAD';
+    const upstreamRes = await this.cli.exec(
+      ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'],
+      { cwd: repoRoot, silent: true, allowNonZero: true }
+    );
+
+    let remoteName = 'origin';
+    let remoteBranch = localBranch;
+    let isNewRemoteBranch = true;
+    let rangeSpec = localBranch;
+
+    if (upstreamRes.exitCode === 0 && upstreamRes.stdout.trim()) {
+      const upstream = upstreamRes.stdout.trim();
+      const slashIdx = upstream.indexOf('/');
+      if (slashIdx > 0) {
+        remoteName = upstream.slice(0, slashIdx);
+        remoteBranch = upstream.slice(slashIdx + 1);
+      }
+      isNewRemoteBranch = false;
+      rangeSpec = `${upstream}..${localBranch}`;
+    } else {
+      const firstRemote = [...remoteNames][0];
+      if (firstRemote) {
+        remoteName = firstRemote;
+      }
+    }
+
+    const fmt = [
+      '%H', '%h', '%P', '%an', '%ae', '%at', '%cn', '%ce', '%ct', '%D', '%s', '%b',
+    ].join('\x1f') + '\x1e';
+    const logRes = await this.cli.exec(['log', '--max-count=100', `--format=${fmt}`, rangeSpec], {
+      cwd: repoRoot,
+      silent: true,
+      allowNonZero: true,
+    });
+    const commits = parseLogOutput(logRes.stdout, remoteNames);
+
+    let files: ChangedFile[] = [];
+    if (!isNewRemoteBranch && commits.length > 0) {
+      files = await loadRefRangeFiles(cliWith(this.cli), repoRoot, `${remoteName}/${remoteBranch}`, localBranch);
+    } else if (commits.length > 0) {
+      const oldest = commits[commits.length - 1];
+      const baseRef = oldest.parents[0] || '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+      files = await loadRefRangeFiles(cliWith(this.cli), repoRoot, baseRef, localBranch);
+    }
+
+    return {
+      repoId,
+      localBranch,
+      remoteName,
+      remoteBranch,
+      isNewRemoteBranch,
+      commits,
+      files,
+    };
+  }
+
+  private async backupUntrackedFiles(repoRoot: string, files: string[]): Promise<string> {
+    const gitDirRes = await this.cli.exec(['rev-parse', '--git-dir'], {
+      cwd: repoRoot,
+      silent: true,
+      allowNonZero: true,
+    });
+    const gitDirRaw = gitDirRes.stdout.trim() || '.git';
+    const gitDir = path.isAbsolute(gitDirRaw) ? gitDirRaw : path.resolve(repoRoot, gitDirRaw);
+    const backupDir = path.join(
+      gitDir,
+      'idea-git-backups',
+      new Date().toISOString().replace(/[:.]/g, '-')
+    );
+    await fs.mkdir(backupDir, { recursive: true });
+
+    const resolvedRoot = path.resolve(repoRoot);
+    for (const file of files) {
+      const source = path.resolve(resolvedRoot, file);
+      if (!source.startsWith(`${resolvedRoot}${path.sep}`)) {
+        throw new Error(`Refused to back up path outside repo: ${file}`);
+      }
+      const target = path.join(backupDir, file);
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      await fs.rename(source, target);
+    }
+    return backupDir;
+  }
+
+  async runCheckoutWithSmartRetry(
+    repoRoot: string,
+    checkoutArgs: string[],
+    actionLabel: string,
+    callbacks: OperationCallbacks = {}
+  ): Promise<void> {
+    try {
+      await this.cli.exec(checkoutArgs, { cwd: repoRoot });
+      return;
+    } catch (error) {
+      if (isUntrackedOverwriteError(error)) {
+        const files = parseUntrackedOverwriteFiles(error);
+        if (files.length > 0 && callbacks.confirmUntrackedBackup) {
+          const ok = await callbacks.confirmUntrackedBackup(files);
+          if (ok) {
+            await this.backupUntrackedFiles(repoRoot, files);
+            await this.cli.exec(checkoutArgs, { cwd: repoRoot });
+            return;
+          }
+        }
+        throw error;
+      }
+
+      if (isLocalChangesOverwriteError(error) && callbacks.confirmStashAndRetry) {
+        const ok = await callbacks.confirmStashAndRetry(actionLabel);
+        if (ok) {
+          const stashMsg = `IDEA Git smart checkout ${new Date().toISOString()}`;
+          await this.cli.exec(['stash', 'push', '-m', stashMsg], { cwd: repoRoot });
+          await this.cli.exec(checkoutArgs, { cwd: repoRoot });
+          try {
+            await this.cli.exec(['stash', 'pop'], { cwd: repoRoot });
+          } catch (popErr) {
+            if (isMergeConflictError(popErr) && callbacks.onConflictsDetected) {
+              const unmerged = await this.getUnmergedFiles(repoRoot);
+              await callbacks.onConflictsDetected(unmerged);
+            }
+            throw popErr;
+          }
+          return;
+        }
+      }
+
+      throw error;
+    }
+  }
+
+  async checkoutBranch(
+    repoRoot: string,
+    branchName: string,
+    branchType: 'local' | 'remote',
+    callbacks: OperationCallbacks = {}
+  ): Promise<string> {
+    if (branchType === 'remote') {
+      const localName = branchName.replace(/^[^/]+\//, '');
+      const existsLocally = await this.hasLocalBranch(repoRoot, localName);
+      const args = existsLocally
+        ? ['checkout', localName]
+        : ['checkout', '--track', branchName];
+      await this.runCheckoutWithSmartRetry(repoRoot, args, `签出 ${branchName}`, callbacks);
+      return localName;
+    }
+
+    await this.runCheckoutWithSmartRetry(
+      repoRoot,
+      ['checkout', branchName],
+      `签出 ${branchName}`,
+      callbacks
+    );
+    return branchName;
+  }
+
+  async createBranch(
+    repoRoot: string,
+    options: {
+      name: string;
+      baseRef: string;
+      checkout: boolean;
+      fromRemote?: boolean;
+    },
+    callbacks: OperationCallbacks = {}
+  ): Promise<void> {
+    const cleanName = options.name.trim();
+    await this.cli.exec(['check-ref-format', '--branch', cleanName], { cwd: repoRoot, silent: true });
+
+    if (await this.hasLocalBranch(repoRoot, cleanName)) {
+      throw new Error(`本地分支 "${cleanName}" 已存在`);
+    }
+
+    if (options.checkout) {
+      const args = options.fromRemote
+        ? ['checkout', '--no-track', '-b', cleanName, options.baseRef]
+        : ['checkout', '-b', cleanName, options.baseRef];
+      await this.runCheckoutWithSmartRetry(
+        repoRoot,
+        args,
+        `从 ${options.baseRef} 新建分支 ${cleanName}`,
+        callbacks
+      );
+    } else {
+      const args = options.fromRemote
+        ? ['branch', '--no-track', cleanName, options.baseRef]
+        : ['branch', cleanName, options.baseRef];
+      await this.cli.exec(args, { cwd: repoRoot });
+    }
+
+    // Ensure no accidental upstream tracking when creating from remote branch (matching jetBrains-git-branches)
+    if (options.fromRemote) {
+      const upstreamCheck = await this.cli.exec(
+        ['rev-parse', '--abbrev-ref', '--symbolic-full-name', `${cleanName}@{u}`],
+        { cwd: repoRoot, silent: true, allowNonZero: true }
+      );
+      if (upstreamCheck.exitCode === 0 && upstreamCheck.stdout.trim()) {
+        await this.cli.exec(['branch', '--unset-upstream', cleanName], { cwd: repoRoot });
+      }
+    }
+  }
+
+  async renameBranch(repoRoot: string, oldName: string, newName: string): Promise<void> {
+    const cleanNew = newName.trim();
+    await this.cli.exec(['check-ref-format', '--branch', cleanNew], { cwd: repoRoot, silent: true });
+    await this.cli.exec(['branch', '-m', oldName, cleanNew], { cwd: repoRoot });
+  }
+
+  async deleteBranch(
+    repoRoot: string,
+    branchName: string,
+    branchType: 'local' | 'remote',
+    callbacks: OperationCallbacks = {}
+  ): Promise<void> {
+    if (branchType === 'remote') {
+      const slashIdx = branchName.indexOf('/');
+      if (slashIdx < 1 || slashIdx === branchName.length - 1) {
+        throw new Error(`无法解析远程分支名称: ${branchName}`);
+      }
+      const remote = branchName.slice(0, slashIdx);
+      const shortBranch = branchName.slice(slashIdx + 1);
+
+      await this.cli.exec(['push', remote, '--delete', shortBranch], { cwd: repoRoot });
+      await this.cli.exec(['fetch', remote, '--prune'], {
+        cwd: repoRoot,
+        allowNonZero: true,
+      });
+
+      // Explicitly ensure stale local tracking ref is pruned
+      if (await this.hasRemoteTrackingBranch(repoRoot, branchName)) {
+        await this.cli.exec(['update-ref', '-d', `refs/remotes/${branchName}`], {
+          cwd: repoRoot,
+          allowNonZero: true,
+        });
+      }
+      return;
+    }
+
+    try {
+      await this.cli.exec(['branch', '-d', branchName], { cwd: repoRoot });
+    } catch (error) {
+      const msg = error instanceof GitCommandError ? error.stderr || error.message : String(error);
+      if (
+        (msg.includes('not fully merged') || msg.includes('没有完全合并')) &&
+        callbacks.confirmForceDeleteBranch
+      ) {
+        const forceOk = await callbacks.confirmForceDeleteBranch(branchName, msg);
+        if (forceOk) {
+          await this.cli.exec(['branch', '-D', branchName], { cwd: repoRoot });
+          return;
+        }
+      }
+      throw error;
+    }
+  }
+
+  async mergeIntoCurrent(
+    repoRoot: string,
+    branchName: string,
+    callbacks: OperationCallbacks = {}
+  ): Promise<void> {
+    try {
+      await this.cli.exec(['merge', branchName], { cwd: repoRoot });
+    } catch (error) {
+      if (isMergeConflictError(error)) {
+        const unmerged = await this.getUnmergedFiles(repoRoot);
+        if (callbacks.onConflictsDetected) {
+          await callbacks.onConflictsDetected(unmerged);
+        }
+        throw error;
+      }
+
+      if (isLocalChangesOverwriteError(error) && callbacks.confirmStashAndRetry) {
+        const ok = await callbacks.confirmStashAndRetry(`合并 ${branchName}`);
+        if (ok) {
+          await this.cli.exec(['stash', 'push', '-m', `IDEA Git smart merge ${new Date().toISOString()}`], {
+            cwd: repoRoot,
+          });
+          try {
+            await this.cli.exec(['merge', branchName], { cwd: repoRoot });
+            await this.cli.exec(['stash', 'pop'], { cwd: repoRoot });
+            return;
+          } catch (retryErr) {
+            if (isMergeConflictError(retryErr) && callbacks.onConflictsDetected) {
+              const unmerged = await this.getUnmergedFiles(repoRoot);
+              await callbacks.onConflictsDetected(unmerged);
+            }
+            throw retryErr;
+          }
+        }
+      }
+      throw error;
+    }
+  }
+
+  async rebaseOnto(
+    repoRoot: string,
+    targetBranch: string,
+    callbacks: OperationCallbacks = {}
+  ): Promise<void> {
+    try {
+      await this.cli.exec(['rebase', targetBranch], { cwd: repoRoot });
+    } catch (error) {
+      const unmerged = await this.getUnmergedFiles(repoRoot);
+      if ((unmerged.length > 0 || isMergeConflictError(error)) && callbacks.onConflictsDetected) {
+        await callbacks.onConflictsDetected(unmerged);
+      }
+      throw error;
+    }
+  }
+
+  async checkoutAndRebaseOntoCurrent(
+    repoRoot: string,
+    branchName: string,
+    branchType: 'local' | 'remote',
+    callbacks: OperationCallbacks = {}
+  ): Promise<void> {
+    const currentBranch = await this.getCurrentBranch(repoRoot);
+    if (!currentBranch) {
+      throw new Error('当前处于游离 HEAD 状态，无法变基到当前分支');
+    }
+    await this.checkoutBranch(repoRoot, branchName, branchType, callbacks);
+    await this.rebaseOnto(repoRoot, currentBranch, callbacks);
+  }
+
+  async cherryPick(
+    repoRoot: string,
+    hashes: string[],
+    callbacks: OperationCallbacks = {}
+  ): Promise<void> {
+    // Git log lists newest first; cherry-pick oldest first to preserve chronological order
+    const ordered = [...hashes].reverse();
+    try {
+      await this.cli.exec(['cherry-pick', ...ordered], { cwd: repoRoot });
+    } catch (error) {
+      const unmerged = await this.getUnmergedFiles(repoRoot);
+      if ((unmerged.length > 0 || isMergeConflictError(error)) && callbacks.onConflictsDetected) {
+        await callbacks.onConflictsDetected(unmerged);
+      }
+      throw error;
+    }
+  }
+
+  async checkoutRevision(
+    repoRoot: string,
+    hash: string,
+    callbacks: OperationCallbacks = {}
+  ): Promise<void> {
+    await this.runCheckoutWithSmartRetry(
+      repoRoot,
+      ['checkout', '--detach', hash],
+      `签出提交 ${hash.slice(0, 7)}`,
+      callbacks
+    );
+  }
+
+  async resetBranch(
+    repoRoot: string,
+    hash: string,
+    mode: 'soft' | 'mixed' | 'hard' | 'keep'
+  ): Promise<void> {
+    await this.cli.exec(['reset', `--${mode}`, hash], { cwd: repoRoot });
+  }
+
+  async revertCommits(
+    repoRoot: string,
+    hashes: string[],
+    callbacks: OperationCallbacks = {}
+  ): Promise<void> {
+    try {
+      await this.cli.exec(['revert', '--no-edit', ...hashes], { cwd: repoRoot });
+    } catch (error) {
+      const unmerged = await this.getUnmergedFiles(repoRoot);
+      if ((unmerged.length > 0 || isMergeConflictError(error)) && callbacks.onConflictsDetected) {
+        await callbacks.onConflictsDetected(unmerged);
+      }
+      throw error;
+    }
+  }
+
+  async undoLastCommit(repoRoot: string): Promise<string> {
+    const msgRes = await this.cli.exec(['log', '-n', '1', '--format=%B', 'HEAD'], {
+      cwd: repoRoot,
+      silent: true,
+    });
+    const parentCheck = await this.cli.exec(['rev-parse', '--verify', 'HEAD~1'], {
+      cwd: repoRoot,
+      silent: true,
+      allowNonZero: true,
+    });
+    if (parentCheck.exitCode === 0) {
+      await this.cli.exec(['reset', '--soft', 'HEAD~1'], { cwd: repoRoot });
+    } else {
+      // Undoing the very first commit
+      await this.cli.exec(['update-ref', '-d', 'HEAD'], { cwd: repoRoot });
+    }
+    return msgRes.stdout.trim();
+  }
+
+  async amendCommitMessage(repoRoot: string, newMessage: string): Promise<void> {
+    await this.cli.execWithStdin(['commit', '--amend', '--only', '-F', '-'], newMessage, {
+      cwd: repoRoot,
+    });
+  }
+
+  /* ==================== Interactive Rebase (Programmatic) ==================== */
+
+  async loadInteractiveRebaseEntries(
+    repoRoot: string,
+    baseHash: string
+  ): Promise<InteractiveRebaseEntry[]> {
+    const parentCheck = await this.cli.exec(['rev-parse', '--verify', `${baseHash}^`], {
+      cwd: repoRoot,
+      silent: true,
+      allowNonZero: true,
+    });
+    const range = parentCheck.exitCode === 0 ? `${baseHash}^..HEAD` : 'HEAD';
+    const res = await this.cli.exec(
+      ['log', '--reverse', '--format=%H\x1f%h\x1f%an\x1f%s', range],
+      { cwd: repoRoot, silent: true, allowNonZero: true }
+    );
+    const entries: InteractiveRebaseEntry[] = [];
+    for (const line of res.stdout.split(/\r?\n/)) {
+      if (!line.trim()) {
+        continue;
+      }
+      const [hash, shortHash, authorName, subject] = line.split('\x1f');
+      if (hash) {
+        entries.push({ hash, shortHash, authorName, subject, action: 'pick' });
+      }
+    }
+    return entries;
+  }
+
+  async executeInteractiveRebase(
+    repoRoot: string,
+    baseHash: string,
+    entries: InteractiveRebaseEntry[],
+    callbacks: OperationCallbacks = {}
+  ): Promise<void> {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'idea-git-rebase-'));
+    try {
+      const todoLines = entries.map((e) => `${e.action} ${e.hash} ${e.subject}`);
+      const todoFile = path.join(tmpDir, 'todo.txt');
+      await fs.writeFile(todoFile, `${todoLines.join('\n')}\n`, 'utf8');
+
+      // Queue of custom messages for reword/squash commits
+      const msgQueue = entries
+        .filter((e) => (e.action === 'reword' || e.action === 'squash') && e.newMessage)
+        .map((e) => e.newMessage!);
+      const msgQueueFile = path.join(tmpDir, 'messages.json');
+      await fs.writeFile(msgQueueFile, JSON.stringify(msgQueue), 'utf8');
+
+      const seqEditorScript = path.join(tmpDir, 'seq-editor.js');
+      await fs.writeFile(
+        seqEditorScript,
+        `const fs = require('fs'); fs.copyFileSync(${JSON.stringify(todoFile)}, process.argv[2]);\n`,
+        'utf8'
+      );
+
+      const msgEditorScript = path.join(tmpDir, 'msg-editor.js');
+      await fs.writeFile(
+        msgEditorScript,
+        [
+          `const fs = require('fs');`,
+          `const qPath = ${JSON.stringify(msgQueueFile)};`,
+          `const q = JSON.parse(fs.readFileSync(qPath, 'utf8'));`,
+          `if (q.length > 0) {`,
+          `  const next = q.shift();`,
+          `  fs.writeFileSync(qPath, JSON.stringify(q));`,
+          `  fs.writeFileSync(process.argv[2], next + '\\n', 'utf8');`,
+          `}`,
+        ].join('\n'),
+        'utf8'
+      );
+
+      const parentCheck = await this.cli.exec(['rev-parse', '--verify', `${baseHash}^`], {
+        cwd: repoRoot,
+        silent: true,
+        allowNonZero: true,
+      });
+      const args =
+        parentCheck.exitCode === 0
+          ? ['rebase', '-i', `${baseHash}^`]
+          : ['rebase', '-i', '--root'];
+
+      const nodeBin = process.execPath;
+      await this.cli.exec(args, {
+        cwd: repoRoot,
+        env: {
+          GIT_SEQUENCE_EDITOR: `"${nodeBin}" "${seqEditorScript}"`,
+          GIT_EDITOR: `"${nodeBin}" "${msgEditorScript}"`,
+        },
+      });
+    } catch (error) {
+      const unmerged = await this.getUnmergedFiles(repoRoot);
+      if ((unmerged.length > 0 || isMergeConflictError(error)) && callbacks.onConflictsDetected) {
+        await callbacks.onConflictsDetected(unmerged);
+      }
+      throw error;
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
+  /* ==================== Tags & Remotes ==================== */
+
+  async createTag(repoRoot: string, hash: string, name: string, message?: string): Promise<void> {
+    const clean = name.trim();
+    if (message?.trim()) {
+      await this.cli.exec(['tag', '-a', clean, hash, '-m', message.trim()], { cwd: repoRoot });
+    } else {
+      await this.cli.exec(['tag', clean, hash], { cwd: repoRoot });
+    }
+  }
+
+  async deleteTag(repoRoot: string, name: string, deleteRemote?: string): Promise<void> {
+    await this.cli.exec(['tag', '-d', name], { cwd: repoRoot });
+    if (deleteRemote) {
+      await this.cli.exec(['push', deleteRemote, '--delete', `refs/tags/${name}`], { cwd: repoRoot });
+    }
+  }
+
+  async pushTag(repoRoot: string, remote: string, name: string): Promise<void> {
+    await this.cli.exec(['push', remote, `refs/tags/${name}`], { cwd: repoRoot });
+  }
+
+  async addRemote(repoRoot: string, name: string, url: string): Promise<void> {
+    await this.cli.exec(['remote', 'add', name.trim(), url.trim()], { cwd: repoRoot });
+  }
+
+  async setRemoteUrl(repoRoot: string, name: string, url: string): Promise<void> {
+    await this.cli.exec(['remote', 'set-url', name.trim(), url.trim()], { cwd: repoRoot });
+  }
+
+  async removeRemote(repoRoot: string, name: string): Promise<void> {
+    await this.cli.exec(['remote', 'remove', name.trim()], { cwd: repoRoot });
+  }
+
+  /* ==================== Working Tree, Commit, Hunks, File Revert/Cherry-Pick ==================== */
+
+  async stageFiles(repoRoot: string, paths: string[]): Promise<void> {
+    if (paths.length === 0) {
+      return;
+    }
+    await this.cli.exec(['add', '-A', '--', ...paths], { cwd: repoRoot });
+  }
+
+  async unstageFiles(repoRoot: string, paths: string[]): Promise<void> {
+    if (paths.length === 0) {
+      return;
+    }
+    const headCheck = await this.cli.exec(['rev-parse', '--verify', 'HEAD'], {
+      cwd: repoRoot,
+      silent: true,
+      allowNonZero: true,
+    });
+    if (headCheck.exitCode === 0) {
+      await this.cli.exec(['reset', 'HEAD', '--', ...paths], { cwd: repoRoot });
+    } else {
+      await this.cli.exec(['rm', '--cached', '-r', '--', ...paths], { cwd: repoRoot });
+    }
+  }
+
+  async rollbackFiles(repoRoot: string, paths: string[]): Promise<void> {
+    if (paths.length === 0) {
+      return;
+    }
+    const status = await loadWorkingTreeStatus(this.cli, repoRoot);
+    const untrackedSet = new Set(status.untrackedFiles.map((f) => f.path));
+    const trackedPaths = paths.filter((p) => !untrackedSet.has(p));
+    const untrackedPaths = paths.filter((p) => untrackedSet.has(p));
+
+    if (trackedPaths.length > 0) {
+      const headCheck = await this.cli.exec(['rev-parse', '--verify', 'HEAD'], {
+        cwd: repoRoot,
+        silent: true,
+        allowNonZero: true,
+      });
+      if (headCheck.exitCode === 0) {
+        await this.cli.exec(['checkout', 'HEAD', '--', ...trackedPaths], { cwd: repoRoot });
+      } else {
+        await this.cli.exec(['rm', '--cached', '-f', '--', ...trackedPaths], { cwd: repoRoot });
+      }
+    }
+
+    for (const rel of untrackedPaths) {
+      const abs = path.resolve(repoRoot, rel);
+      if (abs.startsWith(`${path.resolve(repoRoot)}${path.sep}`)) {
+        await fs.rm(abs, { recursive: true, force: true });
+      }
+    }
+  }
+
+  async commit(
+    repoRoot: string,
+    options: {
+      message: string;
+      paths: string[];
+      amend: boolean;
+      signOff: boolean;
+      useStaging: boolean;
+    }
+  ): Promise<void> {
+    const cleanMsg = options.message.trim();
+    if (!cleanMsg) {
+      throw new Error('提交消息不能为空');
+    }
+
+    const args = ['commit', '-F', '-'];
+    if (options.amend) {
+      args.push('--amend');
+    }
+    if (options.signOff) {
+      args.push('--signoff');
+    }
+
+    if (options.useStaging) {
+      await this.cli.execWithStdin(args, cleanMsg, { cwd: repoRoot });
+      return;
+    }
+
+    // IDEA Changelist mode: stage and commit only the checked paths
+    if (options.paths.length > 0) {
+      await this.stageFiles(repoRoot, options.paths);
+      args.push('--only', '--', ...options.paths);
+    } else if (!options.amend) {
+      throw new Error('请至少勾选一个要提交的文件');
+    }
+
+    await this.cli.execWithStdin(args, cleanMsg, { cwd: repoRoot });
+  }
+
+  async applyWorkingHunkAction(
+    repoRoot: string,
+    filePath: string,
+    hunk: DiffHunk,
+    action: 'revert' | 'stage' | 'unstage',
+    isStagedView: boolean
+  ): Promise<void> {
+    const { left, right } = await loadWorkingPairContents(this.cli, repoRoot, filePath, isStagedView);
+
+    if (action === 'stage') {
+      const patch = buildSingleHunkPatch(filePath, left, right, hunk, false);
+      await this.cli.execWithStdin(['apply', '--cached', '--unidiff-zero', '-'], patch, {
+        cwd: repoRoot,
+      });
+    } else if (action === 'unstage') {
+      const patch = buildSingleHunkPatch(filePath, left, right, hunk, true);
+      await this.cli.execWithStdin(['apply', '--cached', '--unidiff-zero', '-'], patch, {
+        cwd: repoRoot,
+      });
+    } else {
+      const patch = buildSingleHunkPatch(filePath, left, right, hunk, true);
+      if (isStagedView) {
+        await this.cli.execWithStdin(['apply', '--cached', '--unidiff-zero', '-'], patch, {
+          cwd: repoRoot,
+        });
+      }
+      await this.cli.execWithStdin(['apply', '--unidiff-zero', '-'], patch, { cwd: repoRoot });
+    }
+  }
+
+  async revertFileChangesFromCommit(repoRoot: string, hash: string, filePath: string): Promise<void> {
+    const parentRes = await this.cli.exec(['rev-parse', '--verify', `${hash}^`], {
+      cwd: repoRoot,
+      silent: true,
+      allowNonZero: true,
+    });
+    if (parentRes.exitCode !== 0) {
+      // File introduced in root commit -> remove it
+      const abs = path.resolve(repoRoot, filePath);
+      await fs.rm(abs, { force: true });
+      return;
+    }
+    const parentHash = parentRes.stdout.trim();
+    const diffRes = await this.cli.exec(['diff', hash, parentHash, '--', filePath], {
+      cwd: repoRoot,
+      silent: true,
+    });
+    if (diffRes.stdout.trim()) {
+      await this.cli.execWithStdin(['apply', '--3way', '-'], diffRes.stdout, { cwd: repoRoot });
+    }
+  }
+
+  async cherryPickFileChangesFromCommit(
+    repoRoot: string,
+    hash: string,
+    filePath: string
+  ): Promise<void> {
+    const parentRes = await this.cli.exec(['rev-parse', '--verify', `${hash}^`], {
+      cwd: repoRoot,
+      silent: true,
+      allowNonZero: true,
+    });
+    const baseRef = parentRes.exitCode === 0 ? parentRes.stdout.trim() : '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+    const diffRes = await this.cli.exec(['diff', baseRef, hash, '--', filePath], {
+      cwd: repoRoot,
+      silent: true,
+    });
+    if (diffRes.stdout.trim()) {
+      await this.cli.execWithStdin(['apply', '--3way', '-'], diffRes.stdout, { cwd: repoRoot });
+    }
+  }
+
+  /* ==================== Stash, Shelf & Patch ==================== */
+
+  async createStash(
+    repoRoot: string,
+    options: { message: string; includeUntracked: boolean; keepIndex: boolean; paths?: string[] }
+  ): Promise<void> {
+    const args = ['stash', 'push'];
+    if (options.includeUntracked) {
+      args.push('-u');
+    }
+    if (options.keepIndex) {
+      args.push('--keep-index');
+    }
+    if (options.message.trim()) {
+      args.push('-m', options.message.trim());
+    }
+    if (options.paths && options.paths.length > 0) {
+      args.push('--', ...options.paths);
+    }
+    await this.cli.exec(args, { cwd: repoRoot });
+  }
+
+  async applyStash(repoRoot: string, index: number, pop = false): Promise<void> {
+    await this.cli.exec(['stash', pop ? 'pop' : 'apply', `stash@{${index}}`], { cwd: repoRoot });
+  }
+
+  async dropStash(repoRoot: string, index: number): Promise<void> {
+    await this.cli.exec(['stash', 'drop', `stash@{${index}}`], { cwd: repoRoot });
+  }
+
+  async createBranchFromStash(repoRoot: string, index: number, branchName: string): Promise<void> {
+    await this.cli.exec(['stash', 'branch', branchName.trim(), `stash@{${index}}`], { cwd: repoRoot });
+  }
+
+  async shelveChanges(repoRoot: string, name: string, paths: string[]): Promise<void> {
+    if (paths.length === 0) {
+      throw new Error('请选择要搁置的文件');
+    }
+    const status = await loadWorkingTreeStatus(this.cli, repoRoot);
+    const untrackedSet = new Set(status.untrackedFiles.map((f) => f.path));
+
+    // Temporarily add intent-to-add for untracked files so git diff captures them cleanly
+    const untrackedSelected = paths.filter((p) => untrackedSet.has(p));
+    if (untrackedSelected.length > 0) {
+      await this.cli.exec(['add', '-N', '--', ...untrackedSelected], { cwd: repoRoot, silent: true });
+    }
+
+    const headCheck = await this.cli.exec(['rev-parse', '--verify', 'HEAD'], {
+      cwd: repoRoot,
+      silent: true,
+      allowNonZero: true,
+    });
+    const diffArgs =
+      headCheck.exitCode === 0
+        ? ['diff', 'HEAD', '--binary', '--', ...paths]
+        : ['diff', '--binary', '--', ...paths];
+    const diffRes = await this.cli.exec(diffArgs, { cwd: repoRoot, silent: true });
+    if (!diffRes.stdout.trim()) {
+      throw new Error('所选文件没有可搁置的差异内容');
+    }
+
+    const currentBranch = (await this.getCurrentBranch(repoRoot)) || 'HEAD';
+    const fileMap = new Map<string, ChangedFile>();
+    for (const f of [...status.stagedFiles, ...status.unstagedFiles, ...status.untrackedFiles]) {
+      if (paths.includes(f.path)) {
+        fileMap.set(f.path, f);
+      }
+    }
+
+    await saveShelf(this.cli, repoRoot, name, currentBranch, [...fileMap.values()], diffRes.stdout);
+
+    // Revert shelved paths back to clean state
+    if (untrackedSelected.length > 0) {
+      await this.cli.exec(['reset', '--', ...untrackedSelected], {
+        cwd: repoRoot,
+        silent: true,
+        allowNonZero: true,
+      });
+    }
+    await this.rollbackFiles(repoRoot, paths);
+  }
+
+  async unshelveChanges(
+    repoRoot: string,
+    shelfId: string,
+    removeAfter = false,
+    callbacks: OperationCallbacks = {}
+  ): Promise<void> {
+    const data = await readShelfPatch(this.cli, repoRoot, shelfId);
+    if (!data) {
+      throw new Error('找不到对应的搁置补丁');
+    }
+    try {
+      await this.cli.execWithStdin(['apply', '--3way', '-'], data.patch, { cwd: repoRoot });
+      if (removeAfter) {
+        await removeShelfEntry(this.cli, repoRoot, shelfId);
+      }
+    } catch (error) {
+      const unmerged = await this.getUnmergedFiles(repoRoot);
+      if ((unmerged.length > 0 || isMergeConflictError(error)) && callbacks.onConflictsDetected) {
+        await callbacks.onConflictsDetected(unmerged);
+      }
+      throw error;
+    }
+  }
+
+  async deleteShelf(repoRoot: string, shelfId: string): Promise<void> {
+    await removeShelfEntry(this.cli, repoRoot, shelfId);
+  }
+
+  async createPatchFromCommit(repoRoot: string, hash: string): Promise<string> {
+    const res = await this.cli.exec(['format-patch', '-1', '--stdout', hash], { cwd: repoRoot });
+    return res.stdout;
+  }
+
+  async createPatchFromWorking(repoRoot: string, paths: string[]): Promise<string> {
+    const args = ['diff', 'HEAD'];
+    if (paths.length > 0) {
+      args.push('--', ...paths);
+    }
+    const res = await this.cli.exec(args, { cwd: repoRoot });
+    return res.stdout;
+  }
+
+  async applyPatchFile(repoRoot: string, patchFilePath: string): Promise<void> {
+    await this.cli.exec(['apply', '--3way', patchFilePath], { cwd: repoRoot });
+  }
+
+  /* ==================== Operation Control (Merge/Rebase/Cherry-pick/Revert) ==================== */
+
+  async continueOperation(
+    repoRoot: string,
+    kind: 'merge' | 'rebase' | 'cherry-pick' | 'revert'
+  ): Promise<void> {
+    const env = { GIT_EDITOR: 'true' };
+    if (kind === 'merge') {
+      await this.cli.exec(['commit', '--no-edit'], { cwd: repoRoot, env });
+    } else if (kind === 'rebase') {
+      await this.cli.exec(['rebase', '--continue'], { cwd: repoRoot, env });
+    } else if (kind === 'cherry-pick') {
+      await this.cli.exec(['cherry-pick', '--continue'], { cwd: repoRoot, env });
+    } else {
+      await this.cli.exec(['revert', '--continue'], { cwd: repoRoot, env });
+    }
+  }
+
+  async abortOperation(
+    repoRoot: string,
+    kind: 'merge' | 'rebase' | 'cherry-pick' | 'revert'
+  ): Promise<void> {
+    if (kind === 'merge') {
+      await this.cli.exec(['merge', '--abort'], { cwd: repoRoot });
+    } else if (kind === 'rebase') {
+      await this.cli.exec(['rebase', '--abort'], { cwd: repoRoot });
+    } else if (kind === 'cherry-pick') {
+      await this.cli.exec(['cherry-pick', '--abort'], { cwd: repoRoot });
+    } else {
+      await this.cli.exec(['revert', '--abort'], { cwd: repoRoot });
+    }
+  }
+
+  /* ==================== Branch Compare ==================== */
+
+  async compareBranches(
+    repoId: string,
+    repoRoot: string,
+    baseBranch: string,
+    targetBranch: string,
+    options: {
+      headHash: string;
+      remoteNames: Set<string>;
+      locale: Locale;
+      currentUserEmail?: string;
+      currentUserName?: string;
+    }
+  ): Promise<BranchComparePayload> {
+    const fmt = [
+      '%H', '%h', '%P', '%an', '%ae', '%at', '%cn', '%ce', '%ct', '%D', '%s', '%b',
+    ].join('\x1f') + '\x1e';
+
+    const [inTargetRes, inBaseRes, files] = await Promise.all([
+      this.cli.exec(['log', '--max-count=500', `--format=${fmt}`, `${baseBranch}..${targetBranch}`], {
+        cwd: repoRoot,
+        silent: true,
+        allowNonZero: true,
+      }),
+      this.cli.exec(['log', '--max-count=500', `--format=${fmt}`, `${targetBranch}..${baseBranch}`], {
+        cwd: repoRoot,
+        silent: true,
+        allowNonZero: true,
+      }),
+      loadRefRangeFiles(this.cli, repoRoot, baseBranch, targetBranch),
+    ]);
+
+    const commitsOnlyInTarget = decorateLogRows(
+      parseLogOutput(inTargetRes.stdout, options.remoteNames),
+      options.headHash,
+      options.locale,
+      options.currentUserEmail,
+      options.currentUserName
+    );
+    const commitsOnlyInBase = decorateLogRows(
+      parseLogOutput(inBaseRes.stdout, options.remoteNames),
+      options.headHash,
+      options.locale,
+      options.currentUserEmail,
+      options.currentUserName
+    );
+
+    return {
+      repoId,
+      baseBranch,
+      targetBranch,
+      commitsOnlyInTarget,
+      commitsOnlyInBase,
+      files,
+    };
+  }
+}
+
+function cliWith(cli: GitCli): GitCli {
+  return cli;
+}
