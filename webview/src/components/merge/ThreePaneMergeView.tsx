@@ -12,7 +12,7 @@ import {
   type MergeInsertPosition,
 } from '../../utils/mergeState';
 import { tokenizeSyntaxLine } from '../../utils/syntaxHighlight';
-import { IconArrowDown, IconArrowUp, IconExternal } from '../icons/IdeaIcons';
+import { IconArrowDown, IconArrowUp, IconClose, IconExternal } from '../icons/IdeaIcons';
 
 interface ThreePaneMergeViewProps {
   payload: MergeFilePayload | null;
@@ -126,6 +126,7 @@ export const ThreePaneMergeView: React.FC<ThreePaneMergeViewProps> = ({
   } | null>(null);
   const [activeChunkId, setActiveChunkId] = useState<string | null>(null);
   const [lastResolvedChunkId, setLastResolvedChunkId] = useState<string | null>(null);
+  const [dismissedDoneBanner, setDismissedDoneBanner] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
   const chunkElMapRef = useRef<Map<string, HTMLDivElement>>(new Map());
 
@@ -135,6 +136,7 @@ export const ThreePaneMergeView: React.FC<ThreePaneMergeViewProps> = ({
     setInsertHints({});
     setHoveredTarget(null);
     setLastResolvedChunkId(null);
+    setDismissedDoneBanner(false);
     const firstUnresolved = findNextConflictChunkId(initial, null, 1);
     setActiveChunkId(firstUnresolved);
     if (firstUnresolved) {
@@ -158,6 +160,12 @@ export const ThreePaneMergeView: React.FC<ThreePaneMergeViewProps> = ({
     () => chunks.filter((c) => (c.kind === 'yours' || c.kind === 'theirs') && !c.resolved).length,
     [chunks]
   );
+
+  useEffect(() => {
+    if (unresolvedCount > 0) {
+      setDismissedDoneBanner(false);
+    }
+  }, [unresolvedCount]);
 
   const jumpToConflict = useCallback(
     (direction: 1 | -1, anchorId?: string | null) => {
@@ -682,6 +690,50 @@ export const ThreePaneMergeView: React.FC<ThreePaneMergeViewProps> = ({
           );
         })}
       </div>
+
+      {/* IDEA Bottom All-Resolved Prompt Banner */}
+      {interactiveChunks.length > 0 && unresolvedCount === 0 && !dismissedDoneBanner && (() => {
+        const remainingOtherFiles = payload.conflictedFiles.filter((_, idx) => idx !== payload.activeFileIndex);
+        const nextFile = remainingOtherFiles[0];
+        const nextFileName = nextFile ? nextFile.split('/').pop() || nextFile : '';
+        return (
+          <div className="ig-merge-complete-banner">
+            <span className="ig-merge-complete-icon">✓</span>
+            <div className="ig-merge-complete-text">
+              {remainingOtherFiles.length > 0 ? (
+                <>
+                  <strong>当前文件的所有冲突已解决。</strong>
+                  <span>
+                    还有 {remainingOtherFiles.length} 个冲突文件待处理（下一个：{nextFileName}）
+                  </span>
+                </>
+              ) : (
+                <>
+                  <strong>所有更改均已处理完毕。</strong>
+                  <span>保存更改并标记此文件为已解决，随后即可继续合并或变基。</span>
+                </>
+              )}
+            </div>
+            <button
+              type="button"
+              className="ig-btn ig-btn-primary"
+              onClick={() => onSaveAndMarkResolved(buildFinalContent(), true)}
+            >
+              {remainingOtherFiles.length > 0
+                ? `保存并进入下一个文件 (${nextFileName}) →`
+                : '保存更改并完成合并 (git add)'}
+            </button>
+            <button
+              type="button"
+              className="ig-icon-btn"
+              title="暂时关闭提示"
+              onClick={() => setDismissedDoneBanner(true)}
+            >
+              <IconClose size={12} />
+            </button>
+          </div>
+        );
+      })()}
 
       {/* Footer Apply Actions */}
       <div className="ig-merge-footer">

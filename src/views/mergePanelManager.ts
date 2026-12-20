@@ -123,8 +123,9 @@ export class MergePanelManager implements vscode.Disposable {
           const remaining = await this.ops.getUnmergedFiles(this.state.repoRoot);
           this.state.conflictedFiles = remaining;
           if (remaining.length === 0) {
-            vscode.window.showInformationMessage('所有冲突文件已解决并暂存！可继续完成合并或变基。');
+            const { repoId, repoRoot } = this.state;
             this.panel?.dispose();
+            await this.promptContinueAfterAllResolved(repoId, repoRoot);
             return;
           }
           if (msg.nextAfter) {
@@ -149,8 +150,9 @@ export class MergePanelManager implements vscode.Disposable {
           const remaining = await this.ops.getUnmergedFiles(this.state.repoRoot);
           this.state.conflictedFiles = remaining;
           if (remaining.length === 0) {
-            vscode.window.showInformationMessage('所有冲突已解决并暂存！');
+            const { repoId, repoRoot } = this.state;
             this.panel?.dispose();
+            await this.promptContinueAfterAllResolved(repoId, repoRoot);
             return;
           }
           this.state.activeIndex = 0;
@@ -170,6 +172,37 @@ export class MergePanelManager implements vscode.Disposable {
         break;
       }
     }
+  }
+
+  private async promptContinueAfterAllResolved(repoId: string, repoRoot: string): Promise<void> {
+    const snap = await this.repoManager.loadSnapshot(repoId, [], []);
+    const opState = snap?.repo.operationState;
+    if (!opState) {
+      vscode.window.showInformationMessage('所有冲突文件已解决并暂存！');
+      return;
+    }
+
+    const continueBtn = `继续 ${opState.label}`;
+    void vscode.window
+      .showInformationMessage(`所有冲突文件已解决并暂存！是否立即继续完成 ${opState.label}？`, continueBtn)
+      .then(async (choice) => {
+        if (choice !== continueBtn) {
+          return;
+        }
+        try {
+          await this.ops.continueOperation(repoRoot, opState.kind);
+          await this.onResolved();
+          vscode.window.showInformationMessage(`已完成 ${opState.label}。`);
+        } catch (err) {
+          await this.onResolved();
+          const nextUnmerged = await this.ops.getUnmergedFiles(repoRoot);
+          if (nextUnmerged.length > 0) {
+            await this.openMergeForRepo(repoId, nextUnmerged[0]);
+          } else {
+            vscode.window.showErrorMessage(`继续 ${opState.label} 失败：${getGitErrorMessage(err)}`);
+          }
+        }
+      });
   }
 
   private async pushCurrentFile(): Promise<void> {
