@@ -1,6 +1,6 @@
 import path from 'node:path';
 import * as vscode from 'vscode';
-import { getGitErrorMessage, GitCli } from './git/cli';
+import { getGitErrorMessage, GitCli, isMergeConflictError } from './git/cli';
 import { GitOperations, type OperationCallbacks } from './git/operations';
 import { buildRemoteLink } from './git/remoteUrl';
 import { RepoManager } from './git/repoManager';
@@ -90,21 +90,27 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       return choice === '强制删除';
     },
     onConflictsDetected: async (conflictedFiles) => {
-      const repo = repoManager.findRepoForFile(repoRoot) ?? repoManager.getActiveRepo();
-      const choice = await vscode.window.showWarningMessage(
-        `检测到 ${conflictedFiles.length || 1} 个合并冲突文件。是否立即打开三栏合并编辑器解决冲突？`,
-        '打开三栏合并编辑器',
-        '打开 VS Code Merge Editor'
-      );
-      if (choice === '打开三栏合并编辑器' && repo) {
-        await mergeManager.openMergeForRepo(repo.id, conflictedFiles[0]);
-      } else if (choice === '打开 VS Code Merge Editor' && conflictedFiles[0]) {
-        const uri = vscode.Uri.file(path.join(repoRoot, conflictedFiles[0]));
-        await vscode.commands.executeCommand('git.openMergeEditor', uri).then(
-          () => {},
-          () => vscode.window.showTextDocument(uri)
-        );
-      }
+      // Refresh views immediately and show quick-action prompt WITHOUT blocking
+      // withProgress — otherwise ignoring the toast leaves "正在变基拉取..." spinning forever.
+      void refreshAllViews();
+      void vscode.window
+        .showWarningMessage(
+          `检测到 ${conflictedFiles.length || 1} 个合并冲突文件。是否立即打开三栏合并编辑器解决冲突？`,
+          '打开三栏合并编辑器',
+          '打开 VS Code Merge Editor'
+        )
+        .then(async (choice) => {
+          const repo = repoManager.findRepoForFile(repoRoot) ?? repoManager.getActiveRepo();
+          if (choice === '打开三栏合并编辑器' && repo) {
+            await mergeManager.openMergeForRepo(repo.id, conflictedFiles[0]);
+          } else if (choice === '打开 VS Code Merge Editor' && conflictedFiles[0]) {
+            const uri = vscode.Uri.file(path.join(repoRoot, conflictedFiles[0]));
+            await vscode.commands.executeCommand('git.openMergeEditor', uri).then(
+              () => {},
+              () => vscode.window.showTextDocument(uri)
+            );
+          }
+        });
     },
   });
 
@@ -119,7 +125,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     {
       onMutated: refreshAllViews,
       onBecomeVisible: () => {
-        void gitPanelProvider?.reveal();
+        void (async () => {
+          const wasResolved = gitPanelProvider?.isResolved() ?? false;
+          await gitPanelProvider?.reveal(true);
+          if (!wasResolved) {
+            commitViewProvider.focusIfVisible();
+          }
+        })();
       },
       buildOpCallbacks,
     }
@@ -220,7 +232,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
     // Commands
     vscode.commands.registerCommand('ideaGit.openGitLog', () => gitPanelProvider.reveal()),
-    vscode.commands.registerCommand('ideaGit.openCommitPanel', () => commitViewProvider.reveal()),
+    vscode.commands.registerCommand('ideaGit.openCommitPanel', () => commitViewProvider.toggle()),
     vscode.commands.registerCommand('ideaGit.branchesPopup', () => branchPopup.openPopup()),
     vscode.commands.registerCommand('ideaGit.refresh', async () => {
       await repoManager.discover();
@@ -264,7 +276,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         await refreshAllViews();
         vscode.window.showInformationMessage(isRebase ? '变基拉取完成。' : '拉取合并完成。');
       } catch (err) {
-        vscode.window.showErrorMessage(`更新失败：${getGitErrorMessage(err)}`);
+        if (!isMergeConflictError(err)) {
+          vscode.window.showErrorMessage(`更新失败：${getGitErrorMessage(err)}`);
+        }
         await refreshAllViews();
       }
     }),

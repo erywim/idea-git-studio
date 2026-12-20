@@ -204,3 +204,38 @@ export function computeThreePaneRatios(
   const nextCenter = Math.max(MIN_PANE_RATIO, Math.min(pairSum - MIN_PANE_RATIO, start[1] + deltaRatio));
   return [start[0], nextCenter, pairSum - nextCenter];
 }
+
+/**
+ * Finds the next or previous unresolved interactive chunk after `anchorChunkId`,
+ * wrapping around cleanly. Falls back to all interactive chunks once all are resolved.
+ */
+export function findNextConflictChunkId(
+  chunks: InteractiveMergeChunk[],
+  anchorChunkId: string | null,
+  direction: 1 | -1
+): string | null {
+  const unresolved = chunks.filter((c) => c.kind !== 'equal' && !c.resolved);
+  const pool = unresolved.length > 0 ? unresolved : chunks.filter((c) => c.kind !== 'equal');
+  if (pool.length === 0) {
+    return null;
+  }
+  if (!anchorChunkId) {
+    return direction === 1 ? pool[0].id : pool[pool.length - 1].id;
+  }
+
+  const anchorOrder = chunks.findIndex((c) => c.id === anchorChunkId);
+  if (anchorOrder < 0) {
+    return direction === 1 ? pool[0].id : pool[pool.length - 1].id;
+  }
+
+  if (direction === 1) {
+    const after = pool.find((c) => chunks.findIndex((x) => x.id === c.id) > anchorOrder);
+    return (after ?? pool[0]).id;
+  }
+  for (let i = pool.length - 1; i >= 0; i--) {
+    if (chunks.findIndex((x) => x.id === pool[i].id) < anchorOrder) {
+      return pool[i].id;
+    }
+  }
+  return pool[pool.length - 1].id;
+}

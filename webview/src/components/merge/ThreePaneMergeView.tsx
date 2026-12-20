@@ -5,6 +5,7 @@ import {
   canInsertRelativeForSide,
   computeThreePaneRatios,
   DEFAULT_MERGE_RATIOS,
+  findNextConflictChunkId,
   initInteractiveChunks,
   reconcileManualEdit,
   type InteractiveMergeChunk,
@@ -123,15 +124,24 @@ export const ThreePaneMergeView: React.FC<ThreePaneMergeViewProps> = ({
     chunkId: string;
     pos: 'above' | 'below';
   } | null>(null);
-  const [activeConflictIdx, setActiveConflictIdx] = useState(0);
+  const [activeChunkId, setActiveChunkId] = useState<string | null>(null);
+  const [lastResolvedChunkId, setLastResolvedChunkId] = useState<string | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const chunkElMapRef = useRef<Map<string, HTMLDivElement>>(new Map());
 
   useEffect(() => {
-    setChunks(initInteractiveChunks(payload?.chunks ?? []));
+    const initial = initInteractiveChunks(payload?.chunks ?? []);
+    setChunks(initial);
     setInsertHints({});
     setHoveredTarget(null);
-    setActiveConflictIdx(0);
+    setLastResolvedChunkId(null);
+    const firstUnresolved = findNextConflictChunkId(initial, null, 1);
+    setActiveChunkId(firstUnresolved);
+    if (firstUnresolved) {
+      requestAnimationFrame(() => {
+        chunkElMapRef.current.get(firstUnresolved)?.scrollIntoView({ behavior: 'auto', block: 'center' });
+      });
+    }
   }, [payload]);
 
   const interactiveChunks = useMemo(
@@ -149,32 +159,33 @@ export const ThreePaneMergeView: React.FC<ThreePaneMergeViewProps> = ({
     [chunks]
   );
 
-  const jumpToChange = useCallback(
-    (nextIdx: number) => {
-      if (interactiveChunks.length === 0) {
+  const jumpToConflict = useCallback(
+    (direction: 1 | -1, anchorId?: string | null) => {
+      const targetId = findNextConflictChunkId(chunks, anchorId ?? activeChunkId, direction);
+      if (!targetId) {
         return;
       }
-      const wrapped = ((nextIdx % interactiveChunks.length) + interactiveChunks.length) % interactiveChunks.length;
-      setActiveConflictIdx(wrapped);
-      const targetChunk = interactiveChunks[wrapped];
-      const el = chunkElMapRef.current.get(targetChunk.id);
+      setActiveChunkId(targetId);
+      const el = chunkElMapRef.current.get(targetId);
       if (el) {
         el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        const textarea = el.querySelector<HTMLTextAreaElement>('.ig-merge-result-editor');
+        textarea?.focus({ preventScroll: true });
       }
     },
-    [interactiveChunks]
+    [chunks, activeChunkId]
   );
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'F7') {
         e.preventDefault();
-        jumpToChange(e.shiftKey ? activeConflictIdx - 1 : activeConflictIdx + 1);
+        jumpToConflict(e.shiftKey ? -1 : 1);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [activeConflictIdx, jumpToChange]);
+  }, [jumpToConflict]);
 
   const handleSideAction = (
     chunkId: string,
@@ -183,8 +194,18 @@ export const ThreePaneMergeView: React.FC<ThreePaneMergeViewProps> = ({
     insertPos: MergeInsertPosition = 'below'
   ) => {
     setChunks((prev) =>
-      prev.map((c) => (c.id === chunkId ? applySideToChunk(c, side, mode, insertPos) : c))
+      prev.map((c) => {
+        if (c.id !== chunkId) {
+          return c;
+        }
+        const next = applySideToChunk(c, side, mode, insertPos);
+        if (next.resolved) {
+          setLastResolvedChunkId(chunkId);
+        }
+        return next;
+      })
     );
+    setActiveChunkId(chunkId);
     setHoveredTarget((cur) => (cur?.chunkId === chunkId ? null : cur));
   };
 
@@ -335,8 +356,8 @@ export const ThreePaneMergeView: React.FC<ThreePaneMergeViewProps> = ({
           type="button"
           className="ig-icon-btn"
           disabled={interactiveChunks.length === 0}
-          title="上一处变更/冲突 (Shift+F7)"
-          onClick={() => jumpToChange(activeConflictIdx - 1)}
+          title={unresolvedCount > 0 ? '上一处未解决冲突 (Shift+F7)' : '上一处变更 (Shift+F7)'}
+          onClick={() => jumpToConflict(-1)}
         >
           <IconArrowUp size={13} />
         </button>
@@ -344,8 +365,8 @@ export const ThreePaneMergeView: React.FC<ThreePaneMergeViewProps> = ({
           type="button"
           className="ig-icon-btn"
           disabled={interactiveChunks.length === 0}
-          title="下一处变更/冲突 (F7)"
-          onClick={() => jumpToChange(activeConflictIdx + 1)}
+          title={unresolvedCount > 0 ? '下一处未解决冲突 (F7)' : '下一处变更 (F7)'}
+          onClick={() => jumpToConflict(1)}
         >
           <IconArrowDown size={13} />
         </button>
@@ -377,14 +398,21 @@ export const ThreePaneMergeView: React.FC<ThreePaneMergeViewProps> = ({
 
         <div style={{ flex: 1 }} />
 
-        <span
-          style={{
-            fontSize: 12,
-            color: unresolvedCount > 0 ? 'var(--ig-status-conflict)' : 'var(--ig-status-added)',
-          }}
-        >
-          {unresolvedCount > 0 ? `剩余 ${unresolvedCount} 处未处理` : '全部更改已解决'}
-        </span>
+        {unresolvedCount > 0 ? (
+          <button
+            type="button"
+            className="ig-btn ig-btn-secondary ig-merge-next-btn"
+            title="跳转到下一处未解决冲突 (F7)"
+            onClick={() => jumpToConflict(1)}
+          >
+            <span>下一个冲突 (剩余 {unresolvedCount} 处)</span>
+            <IconArrowDown size={12} />
+          </button>
+        ) : (
+          <span style={{ fontSize: 12, color: 'var(--ig-status-added)', fontWeight: 500 }}>
+            全部更改已解决
+          </span>
+        )}
 
         <button
           type="button"
@@ -485,7 +513,7 @@ export const ThreePaneMergeView: React.FC<ThreePaneMergeViewProps> = ({
                   chunkElMapRef.current.delete(chunk.id);
                 }
               }}
-              className={`ig-merge-chunk${isConflict ? ' conflict' : ''}${chunk.resolved ? ' resolved' : ''}`}
+              className={`ig-merge-chunk${isConflict ? ' conflict' : ''}${chunk.resolved ? ' resolved' : ''}${activeChunkId === chunk.id ? ' active-conflict' : ''}`}
             >
               {/* Left Pane: Yours */}
               <div className={`ig-merge-pane ${leftPaneCls}`}>
@@ -552,18 +580,34 @@ export const ThreePaneMergeView: React.FC<ThreePaneMergeViewProps> = ({
               {/* Center Pane: Editable Result */}
               <div className={`ig-merge-pane ${centerPaneCls}${insertLineCls}`}>
                 {isInteractive ? (
-                  <textarea
-                    className="ig-merge-result-editor"
-                    rows={Math.max(1, chunk.resultLines.length, chunk.yoursLines.length, chunk.theirsLines.length)}
-                    value={chunk.resultLines.join('\n')}
-                    onChange={(e) => {
-                      handleManualEdit(chunk.id, e.target.value);
-                      syncCaretInsertHint(chunk.id, e.currentTarget);
-                    }}
-                    onKeyUp={(e) => syncCaretInsertHint(chunk.id, e.currentTarget)}
-                    onClick={(e) => syncCaretInsertHint(chunk.id, e.currentTarget)}
-                    spellCheck={false}
-                  />
+                  <>
+                    <textarea
+                      className="ig-merge-result-editor"
+                      rows={Math.max(1, chunk.resultLines.length, chunk.yoursLines.length, chunk.theirsLines.length)}
+                      value={chunk.resultLines.join('\n')}
+                      onFocus={() => setActiveChunkId(chunk.id)}
+                      onChange={(e) => {
+                        handleManualEdit(chunk.id, e.target.value);
+                        syncCaretInsertHint(chunk.id, e.currentTarget);
+                      }}
+                      onKeyUp={(e) => syncCaretInsertHint(chunk.id, e.currentTarget)}
+                      onClick={(e) => syncCaretInsertHint(chunk.id, e.currentTarget)}
+                      spellCheck={false}
+                    />
+                    {chunk.resolved && lastResolvedChunkId === chunk.id && unresolvedCount > 0 && (
+                      <div className="ig-merge-inline-next">
+                        <button
+                          type="button"
+                          className="ig-merge-next-pill"
+                          title="跳转到下一处未解决冲突 (F7)"
+                          onClick={() => jumpToConflict(1, chunk.id)}
+                        >
+                          <span>已解决 · 跳到下一个冲突</span>
+                          <IconArrowDown size={11} />
+                        </button>
+                      </div>
+                    )}
+                  </>
                 ) : (
                   chunk.resultLines.map((line, i) => (
                     <div key={i} className="ig-merge-code-line">
@@ -644,13 +688,26 @@ export const ThreePaneMergeView: React.FC<ThreePaneMergeViewProps> = ({
         <span style={{ fontSize: 11, color: 'var(--ig-fg-muted)' }}>
           提示：点击箭头采纳（上下移动可切换插入上方 / 追加下方）；删除中间已应用内容将重新显示箭头；拖动分割栏调整栏宽
         </span>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          {unresolvedCount > 0 && (
+            <button
+              type="button"
+              className="ig-btn ig-btn-secondary"
+              title="跳转到下一处未解决冲突 (F7)"
+              onClick={() => jumpToConflict(1)}
+            >
+              <span>下一个冲突 ({unresolvedCount})</span>
+              <IconArrowDown size={12} />
+            </button>
+          )}
           <button
             type="button"
             className="ig-btn ig-btn-primary"
             onClick={() => onSaveAndMarkResolved(buildFinalContent(), true)}
           >
-            应用并标记已解决 (git add)
+            {unresolvedCount === 0 && payload.conflictedFiles.length > 1
+              ? `应用并跳到下一个冲突文件 (剩余 ${payload.conflictedFiles.length - 1} 个)`
+              : '应用并标记已解决 (git add)'}
           </button>
         </div>
       </div>

@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import * as vscode from 'vscode';
-import { getGitErrorMessage, GitCli } from '../git/cli';
+import { getGitErrorMessage, GitCli, isMergeConflictError } from '../git/cli';
 import { loadCommitDetails, loadFileDiff, loadRefRangeFiles } from '../git/details';
 import { loadCommitLog, loadDistinctAuthors, loadFileHistory } from '../git/log';
 import { GitOperations, type OperationCallbacks } from '../git/operations';
@@ -83,7 +83,18 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
     });
   }
 
-  async reveal(): Promise<void> {
+  isResolved(): boolean {
+    return Boolean(this.view);
+  }
+
+  async reveal(preserveFocus = false): Promise<void> {
+    if (this.view) {
+      if (this.view.visible && preserveFocus) {
+        return;
+      }
+      this.view.show(preserveFocus);
+      return;
+    }
     await vscode.commands.executeCommand('ideaGit.gitView.focus');
   }
 
@@ -686,15 +697,21 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
             await this.hooks.onMutated();
           } else if (opState && msg.action === 'abort') {
             await this.ops.abortOperation(repo.rootPath, opState.kind);
+            this.mergeManager.closeIfRepo(repo.id);
             await this.hooks.onMutated();
+            this.post({ type: 'toast', level: 'info', message: `已中止 ${opState.label}。` });
           }
           break;
         }
       }
     } catch (err) {
       const text = getGitErrorMessage(err);
-      this.post({ type: 'toast', level: 'error', message: text });
-      vscode.window.showErrorMessage(`IDEA Git: ${text}`);
+      if (isMergeConflictError(err)) {
+        this.post({ type: 'toast', level: 'warning', message: '检测到合并冲突，请在顶部横幅打开三栏合并编辑器解决。' });
+      } else {
+        this.post({ type: 'toast', level: 'error', message: text });
+        vscode.window.showErrorMessage(`IDEA Git: ${text}`);
+      }
       await this.hooks.onMutated();
     }
   }

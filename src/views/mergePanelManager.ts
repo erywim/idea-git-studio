@@ -196,6 +196,12 @@ export class MergePanelManager implements vscode.Disposable {
     await this.panel.webview.postMessage(msg);
   }
 
+  closeIfRepo(repoId: string): void {
+    if (this.panel && this.state?.repoId === repoId) {
+      this.panel.dispose();
+    }
+  }
+
   refreshEditorTheme(css: string): void {
     if (this.panel && this.panelReady) {
       void this.panel.webview.postMessage({ type: 'editorThemeUpdated', css } satisfies ExtToMergeEditorMessage);

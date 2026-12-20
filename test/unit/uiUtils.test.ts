@@ -13,6 +13,7 @@ import {
   canInsertRelativeForSide,
   computeThreePaneRatios,
   DEFAULT_MERGE_RATIOS,
+  findNextConflictChunkId,
   initInteractiveChunks,
   reconcileManualEdit,
 } from '../../webview/src/utils/mergeState';
@@ -241,5 +242,66 @@ describe('mergeState (IDEA per-side resolution, re-appear on delete, 3-pane spli
     const extremeRight = computeThreePaneRatios(DEFAULT_MERGE_RATIOS, 'right', 900, 1000);
     assert.ok(extremeRight[2] >= 0.12 - 1e-6);
     assert.ok(Math.abs(extremeRight[0] + extremeRight[1] + extremeRight[2] - 1) < 1e-6);
+  });
+
+  it('jumps strictly to the next/prev unresolved conflict chunk and wraps cleanly', () => {
+    const chunks = initInteractiveChunks([
+      {
+        id: 'eq1',
+        kind: 'equal',
+        baseLines: ['a'],
+        yoursLines: ['a'],
+        theirsLines: ['a'],
+        resultLines: ['a'],
+        yoursStartLine: 1,
+        theirsStartLine: 1,
+        resolved: true,
+        resolution: 'none',
+      },
+      {
+        id: 'c1',
+        kind: 'conflict',
+        baseLines: ['b'],
+        yoursLines: ['b1'],
+        theirsLines: ['b2'],
+        resultLines: ['b'],
+        yoursStartLine: 2,
+        theirsStartLine: 2,
+        resolved: true,
+        resolution: 'yours',
+      },
+      {
+        id: 'c2',
+        kind: 'conflict',
+        baseLines: ['c'],
+        yoursLines: ['c1'],
+        theirsLines: ['c2'],
+        resultLines: ['c'],
+        yoursStartLine: 3,
+        theirsStartLine: 3,
+        resolved: false,
+        resolution: 'none',
+      },
+      {
+        id: 'c3',
+        kind: 'conflict',
+        baseLines: ['d'],
+        yoursLines: ['d1'],
+        theirsLines: ['d2'],
+        resultLines: ['d'],
+        yoursStartLine: 4,
+        theirsStartLine: 4,
+        resolved: false,
+        resolution: 'none',
+      },
+    ]);
+
+    // Skips already-resolved c1 -> lands on c2
+    assert.equal(findNextConflictChunkId(chunks, 'c1', 1), 'c2');
+    assert.equal(findNextConflictChunkId(chunks, 'c2', 1), 'c3');
+    // Wraps from last unresolved c3 back to first unresolved c2
+    assert.equal(findNextConflictChunkId(chunks, 'c3', 1), 'c2');
+    // Reverse jumps cleanly
+    assert.equal(findNextConflictChunkId(chunks, 'c2', -1), 'c3');
   });
 });

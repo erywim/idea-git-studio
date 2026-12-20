@@ -97,6 +97,20 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
     await vscode.commands.executeCommand('ideaGit.commitView.focus');
   }
 
+  async toggle(): Promise<void> {
+    if (this.view?.visible) {
+      await vscode.commands.executeCommand('workbench.action.closeSidebar');
+      return;
+    }
+    await vscode.commands.executeCommand('ideaGit.commitView.focus');
+  }
+
+  focusIfVisible(): void {
+    if (this.view?.visible) {
+      this.view.show(false);
+    }
+  }
+
   prefillCommitMessage(message: string): void {
     if (this.isReady && this.view) {
       this.post({ type: 'prefillCommitMessage', message });
@@ -407,6 +421,7 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
             await this.hooks.onMutated();
           } else if (opState && msg.action === 'abort') {
             await this.ops.abortOperation(repo.rootPath, opState.kind);
+            this.mergeManager.closeIfRepo(repo.id);
             await this.hooks.onMutated();
           }
           break;
