@@ -28,7 +28,26 @@ export interface OperationCallbacks {
   confirmUntrackedBackup?: (files: string[]) => Promise<boolean>;
   confirmStashAndRetry?: (actionLabel: string) => Promise<boolean>;
   confirmForceDeleteBranch?: (branchName: string, reason: string) => Promise<boolean>;
+  confirmStageUnstagedBeforeContinue?: (files: string[], opLabel: string) => Promise<boolean>;
   onConflictsDetected?: (conflictedFiles: string[]) => Promise<void>;
+}
+
+export function parseUnmergedLsFilesOutput(stdout: string): string[] {
+  if (!stdout) {
+    return [];
+  }
+  const unique = new Set<string>();
+  for (const entry of stdout.split('\0')) {
+    if (!entry) {
+      continue;
+    }
+    const tabIdx = entry.indexOf('\t');
+    const filePath = tabIdx >= 0 ? entry.slice(tabIdx + 1) : '';
+    if (filePath) {
+      unique.add(filePath);
+    }
+  }
+  return [...unique];
 }
 
 export interface UpdateBranchResult {
@@ -70,15 +89,12 @@ export class GitOperations {
   }
 
   async getUnmergedFiles(repoRoot: string): Promise<string[]> {
-    const res = await this.cli.exec(['diff', '--name-only', '--diff-filter=U'], {
+    const res = await this.cli.exec(['ls-files', '-u', '-z'], {
       cwd: repoRoot,
       silent: true,
       allowNonZero: true,
     });
-    return res.stdout
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(Boolean);
+    return parseUnmergedLsFilesOutput(res.stdout);
   }
 
   async fetchAll(repoRoot: string): Promise<void> {
@@ -1147,17 +1163,54 @@ export class GitOperations {
 
   async continueOperation(
     repoRoot: string,
-    kind: 'merge' | 'rebase' | 'cherry-pick' | 'revert'
-  ): Promise<void> {
+    kind: 'merge' | 'rebase' | 'cherry-pick' | 'revert',
+    callbacks: OperationCallbacks = {}
+  ): Promise<'completed' | 'cancelled'> {
+    const unmerged = await this.getUnmergedFiles(repoRoot);
+    if (unmerged.length > 0) {
+      if (callbacks.onConflictsDetected) {
+        await callbacks.onConflictsDetected(unmerged);
+      }
+      const preview = unmerged.slice(0, 3).join(', ');
+      const suffix = unmerged.length > 3 ? ` 等 ${unmerged.length} 个文件` : '';
+      throw new Error(
+        `仍有未标记为已解决的冲突文件（${preview}${suffix}），请先解决冲突并暂存 (git add)。`
+      );
+    }
+
+    if (kind === 'rebase') {
+      // Git rejects `git rebase --continue` with the misleading message
+      // "You must edit all merge conflicts and then mark them as resolved using git add"
+      // whenever ANY tracked file has unstaged modifications — even with 0 unmerged conflicts.
+      const working = await loadWorkingTreeStatus(this.cli, repoRoot);
+      const unstagedPaths = working.unstagedFiles.map((f) => f.path);
+      if (unstagedPaths.length > 0 && callbacks.confirmStageUnstagedBeforeContinue) {
+        const ok = await callbacks.confirmStageUnstagedBeforeContinue(unstagedPaths, 'Rebase');
+        if (!ok) {
+          return 'cancelled';
+        }
+        await this.stageFiles(repoRoot, unstagedPaths);
+      }
+    }
+
     const env = { GIT_EDITOR: 'true' };
-    if (kind === 'merge') {
-      await this.cli.exec(['commit', '--no-edit'], { cwd: repoRoot, env });
-    } else if (kind === 'rebase') {
-      await this.cli.exec(['rebase', '--continue'], { cwd: repoRoot, env });
-    } else if (kind === 'cherry-pick') {
-      await this.cli.exec(['cherry-pick', '--continue'], { cwd: repoRoot, env });
-    } else {
-      await this.cli.exec(['revert', '--continue'], { cwd: repoRoot, env });
+    try {
+      if (kind === 'merge') {
+        await this.cli.exec(['commit', '--no-edit'], { cwd: repoRoot, env });
+      } else if (kind === 'rebase') {
+        await this.cli.exec(['rebase', '--continue'], { cwd: repoRoot, env });
+      } else if (kind === 'cherry-pick') {
+        await this.cli.exec(['cherry-pick', '--continue'], { cwd: repoRoot, env });
+      } else {
+        await this.cli.exec(['revert', '--continue'], { cwd: repoRoot, env });
+      }
+      return 'completed';
+    } catch (error) {
+      const nextUnmerged = await this.getUnmergedFiles(repoRoot);
+      if ((nextUnmerged.length > 0 || isMergeConflictError(error)) && callbacks.onConflictsDetected) {
+        await callbacks.onConflictsDetected(nextUnmerged);
+      }
+      throw error;
     }
   }
 

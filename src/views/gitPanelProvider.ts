@@ -697,8 +697,15 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
           if (msg.action === 'resolveConflicts') {
             await this.mergeManager.openMergeForRepo(repo.id);
           } else if (opState && msg.action === 'continue') {
-            await this.ops.continueOperation(repo.rootPath, opState.kind);
+            const res = await this.ops.continueOperation(
+              repo.rootPath,
+              opState.kind,
+              this.hooks.buildOpCallbacks(repo.rootPath)
+            );
             await this.hooks.onMutated();
+            if (res === 'completed') {
+              this.post({ type: 'toast', level: 'info', message: `已继续完成 ${opState.label}。` });
+            }
           } else if (opState && msg.action === 'abort') {
             await this.ops.abortOperation(repo.rootPath, opState.kind);
             this.mergeManager.closeIfRepo(repo.id);

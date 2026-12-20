@@ -30,7 +30,11 @@ export class MergePanelManager implements vscode.Disposable {
     private readonly ops: GitOperations,
     private readonly repoManager: RepoManager,
     private readonly stateService: WorkspaceStateService,
-    private readonly onResolved: () => Promise<void>
+    private readonly onResolved: () => Promise<void>,
+    private readonly confirmStageUnstagedBeforeContinue?: (
+      files: string[],
+      opLabel: string
+    ) => Promise<boolean>
   ) {}
 
   async openMergeForRepo(repoId?: string, initialFile?: string): Promise<void> {
@@ -116,7 +120,7 @@ export class MergePanelManager implements vscode.Disposable {
       case 'saveAndMarkResolved': {
         try {
           const absPath = path.join(this.state.repoRoot, currentFile);
-          await fs.writeFile(absPath, msg.content, 'utf8');
+          await this.writeResolvedFileSyncingOpenDoc(absPath, msg.content);
           await this.ops.stageFiles(this.state.repoRoot, [currentFile]);
           await this.onResolved();
 
@@ -143,8 +147,21 @@ export class MergePanelManager implements vscode.Disposable {
       case 'acceptSide': {
         try {
           const flag = msg.side === 'yours' ? '--ours' : '--theirs';
-          await this.cli.exec(['checkout', flag, '--', currentFile], { cwd: this.state.repoRoot });
-          await this.ops.stageFiles(this.state.repoRoot, [currentFile]);
+          const checkoutRes = await this.cli.exec(['checkout', flag, '--', currentFile], {
+            cwd: this.state.repoRoot,
+            allowNonZero: true,
+          });
+          if (checkoutRes.exitCode !== 0) {
+            const errText = `${checkoutRes.stderr}\n${checkoutRes.stdout}`;
+            if (/does not have (our|their) version/i.test(errText)) {
+              // Modify/delete conflict where the accepted side deleted the file
+              await this.cli.exec(['rm', '-f', '--', currentFile], { cwd: this.state.repoRoot });
+            } else {
+              throw new Error(errText.trim() || `git checkout ${flag} failed`);
+            }
+          } else {
+            await this.ops.stageFiles(this.state.repoRoot, [currentFile]);
+          }
           await this.onResolved();
 
           const remaining = await this.ops.getUnmergedFiles(this.state.repoRoot);
@@ -190,9 +207,13 @@ export class MergePanelManager implements vscode.Disposable {
           return;
         }
         try {
-          await this.ops.continueOperation(repoRoot, opState.kind);
+          const res = await this.ops.continueOperation(repoRoot, opState.kind, {
+            confirmStageUnstagedBeforeContinue: this.confirmStageUnstagedBeforeContinue,
+          });
           await this.onResolved();
-          vscode.window.showInformationMessage(`已完成 ${opState.label}。`);
+          if (res === 'completed') {
+            vscode.window.showInformationMessage(`已完成 ${opState.label}。`);
+          }
         } catch (err) {
           await this.onResolved();
           const nextUnmerged = await this.ops.getUnmergedFiles(repoRoot);
@@ -203,6 +224,29 @@ export class MergePanelManager implements vscode.Disposable {
           }
         }
       });
+  }
+
+  /**
+   * Writes resolved merge content while keeping any open dirty VS Code buffer in sync,
+   * preventing auto-save from overwriting disk after `git add` and making the file unstaged again.
+   */
+  private async writeResolvedFileSyncingOpenDoc(absPath: string, content: string): Promise<void> {
+    const resolvedTarget = path.resolve(absPath);
+    const openDoc = vscode.workspace.textDocuments.find(
+      (doc) => doc.uri.scheme === 'file' && path.resolve(doc.uri.fsPath) === resolvedTarget
+    );
+    if (openDoc && openDoc.isDirty) {
+      const fullRange = new vscode.Range(
+        openDoc.positionAt(0),
+        openDoc.positionAt(openDoc.getText().length)
+      );
+      const edit = new vscode.WorkspaceEdit();
+      edit.replace(openDoc.uri, fullRange, content);
+      await vscode.workspace.applyEdit(edit);
+      await openDoc.save();
+      return;
+    }
+    await fs.writeFile(absPath, content, 'utf8');
   }
 
   private async pushCurrentFile(): Promise<void> {

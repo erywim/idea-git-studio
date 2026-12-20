@@ -277,7 +277,15 @@ export const CommitPanelApp: React.FC = () => {
         ? staged
           ? [{ id: 'unstage', label: '取消暂存 (Unstage)', onClick: () => post({ type: 'unstageFiles', paths: [file.path] }) }]
           : [{ id: 'stage', label: '暂存文件 (Stage)', onClick: () => post({ type: 'stageFiles', paths: [file.path] }) }]
-        : []),
+        : status?.repo.operationState
+          ? [
+              {
+                id: 'stageResolved',
+                label: file.status === 'U' ? '标记冲突已解决 (git add)' : '暂存更改 (git add)',
+                onClick: () => post({ type: 'stageFiles', paths: [file.path] }),
+              },
+            ]
+          : []),
       ...(status?.mode === 'changelists' && file.status !== '?' && status.changelists.length > 1
         ? status.changelists
             .filter((cl) => cl.id !== file.changelistId)
@@ -737,17 +745,33 @@ export const CommitPanelApp: React.FC = () => {
                     formatFileCount={formatFolderCount}
                     onSelectFile={(f) => setSelectedFile({ file: f, staged: false })}
                     onDoubleClickFile={(f) => post({ type: 'openMergeEditor', path: f.path })}
+                    onContextMenuFile={(e, f, idx) =>
+                      openFileMenu(e, f, status.conflictedFiles, idx, false)
+                    }
                     renderFileActions={(f) => (
-                      <button
-                        type="button"
-                        className="ig-mini-btn"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          post({ type: 'openMergeEditor', path: f.path });
-                        }}
-                      >
-                        {isEn ? 'Resolve' : '解决'}
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          className="ig-mini-btn"
+                          title={isEn ? 'Mark as resolved (git add)' : '标记为已解决 (git add)'}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            post({ type: 'stageFiles', paths: [f.path] });
+                          }}
+                        >
+                          {isEn ? 'Mark Resolved' : '已解决'}
+                        </button>
+                        <button
+                          type="button"
+                          className="ig-mini-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            post({ type: 'openMergeEditor', path: f.path });
+                          }}
+                        >
+                          {isEn ? 'Resolve' : '解决'}
+                        </button>
+                      </>
                     )}
                     expandSignal={expandSig}
                     collapseSignal={collapseSig}

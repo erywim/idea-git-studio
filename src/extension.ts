@@ -53,13 +53,29 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     refreshAllViews
   );
 
+  const confirmStageUnstagedBeforeContinue = async (
+    files: string[],
+    opLabel: string
+  ): Promise<boolean> => {
+    const preview = files.slice(0, 5).join('\n');
+    const more = files.length > 5 ? `\n…等共 ${files.length} 个文件` : '';
+    const actionLabel = `暂存并继续 ${opLabel}`;
+    const choice = await vscode.window.showWarningMessage(
+      `继续 ${opLabel} 需要先暂存 ${files.length} 个未暂存的修改文件（否则 Git 会提示 "You must edit all merge conflicts..."）：\n\n${preview}${more}\n\n是否暂存这些已跟踪文件的修改并继续 ${opLabel}？`,
+      { modal: true },
+      actionLabel
+    );
+    return choice === actionLabel;
+  };
+
   const mergeManager = new MergePanelManager(
     context.extensionUri,
     cli,
     ops,
     repoManager,
     stateService,
-    refreshAllViews
+    refreshAllViews,
+    confirmStageUnstagedBeforeContinue
   );
 
   const blameController = new BlameController(cli, repoManager, stateService);
@@ -89,6 +105,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       );
       return choice === '强制删除';
     },
+    confirmStageUnstagedBeforeContinue,
     onConflictsDetected: async (conflictedFiles) => {
       // Refresh views immediately and show quick-action prompt WITHOUT blocking
       // withProgress — otherwise ignoring the toast leaves "正在变基拉取..." spinning forever.

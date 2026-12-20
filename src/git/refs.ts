@@ -8,6 +8,7 @@ import type {
   TagInfo,
 } from '../protocol/messages';
 import { GitCli } from './cli';
+import { parseUnmergedLsFilesOutput } from './operations';
 
 const FIELD_SEP = '\x1f';
 
@@ -195,15 +196,12 @@ export async function detectOperationState(
     return undefined;
   }
 
-  const unmerged = await cli.exec(['diff', '--name-only', '--diff-filter=U'], {
+  const unmerged = await cli.exec(['ls-files', '-u', '-z'], {
     cwd: repoRoot,
     silent: true,
     allowNonZero: true,
   });
-  const conflictedCount = unmerged.stdout
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean).length;
+  const conflictedCount = parseUnmergedLsFilesOutput(unmerged.stdout).length;
 
   return { kind, label, conflictedCount, branch, step, totalSteps };
 }

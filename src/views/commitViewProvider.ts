@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import * as vscode from 'vscode';
-import { getGitErrorMessage, GitCli } from '../git/cli';
+import { getGitErrorMessage, GitCli, isMergeConflictError } from '../git/cli';
 import { loadFileDiff } from '../git/details';
 import { GitOperations, type OperationCallbacks } from '../git/operations';
 import { RepoManager } from '../git/repoManager';
@@ -425,8 +425,15 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
           if (msg.action === 'resolveConflicts') {
             await this.mergeManager.openMergeForRepo(repo.id);
           } else if (opState && msg.action === 'continue') {
-            await this.ops.continueOperation(repo.rootPath, opState.kind);
+            const res = await this.ops.continueOperation(
+              repo.rootPath,
+              opState.kind,
+              this.hooks.buildOpCallbacks(repo.rootPath)
+            );
             await this.hooks.onMutated();
+            if (res === 'completed') {
+              this.post({ type: 'toast', level: 'info', message: `已继续完成 ${opState.label}。` });
+            }
           } else if (opState && msg.action === 'abort') {
             await this.ops.abortOperation(repo.rootPath, opState.kind);
             this.mergeManager.closeIfRepo(repo.id);
@@ -629,8 +636,16 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
       }
     } catch (err) {
       const text = getGitErrorMessage(err);
-      this.post({ type: 'toast', level: 'error', message: text });
-      vscode.window.showErrorMessage(`IDEA Git: ${text}`);
+      if (isMergeConflictError(err)) {
+        this.post({
+          type: 'toast',
+          level: 'warning',
+          message: '检测到新的合并冲突，请打开三栏合并编辑器解决。',
+        });
+      } else {
+        this.post({ type: 'toast', level: 'error', message: text });
+        vscode.window.showErrorMessage(`IDEA Git: ${text}`);
+      }
       await this.hooks.onMutated();
     }
   }
