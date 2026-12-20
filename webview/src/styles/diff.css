@@ -116,6 +116,133 @@
   background: var(--ig-editor-bg);
 }
 
+.ig-diff-body.sbs-split-host {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 3-Column Horizontally Scrollable Side-by-Side Diff */
+.ig-diff-sbs-3col {
+  display: grid;
+  grid-template-columns: minmax(0, var(--ig-diff-left-fr, 1fr)) 28px minmax(0, var(--ig-diff-right-fr, 1fr));
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.ig-diff-side-pane {
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  position: relative;
+}
+
+/* Keep horizontal scrollbar visible on both panes; keep vertical scrollbar crisp on the right pane */
+.ig-diff-side-pane.left::-webkit-scrollbar:vertical {
+  width: 0;
+}
+
+.ig-diff-side-content {
+  width: max-content;
+  min-width: 100%;
+  padding-bottom: 12px;
+}
+
+.ig-diff-cell.ig-diff-side-row {
+  height: var(--ig-diff-row-height, 21px);
+  width: 100%;
+  overflow: visible;
+}
+
+.ig-diff-cell.ig-diff-side-row.active-hunk-start {
+  box-shadow: inset 0 1px 0 var(--ig-focus);
+}
+
+.ig-diff-cell.ig-diff-side-row .ig-diff-lno {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background-color: var(--ig-editor-gutter-bg);
+}
+
+.ig-diff-cell.ig-diff-side-row.added .ig-diff-lno {
+  background-color: var(--ig-editor-gutter-bg);
+  background-image: linear-gradient(var(--ig-diff-add-bg), var(--ig-diff-add-bg));
+}
+
+.ig-diff-cell.ig-diff-side-row.deleted .ig-diff-lno {
+  background-color: var(--ig-editor-gutter-bg);
+  background-image: linear-gradient(var(--ig-diff-del-bg), var(--ig-diff-del-bg));
+}
+
+.ig-diff-cell.ig-diff-side-row.modified .ig-diff-lno {
+  background-color: var(--ig-editor-gutter-bg);
+  background-image: linear-gradient(var(--ig-diff-mod-bg), var(--ig-diff-mod-bg));
+}
+
+.ig-diff-cell.ig-diff-side-row.empty .ig-diff-lno {
+  background-color: var(--ig-editor-bg);
+}
+
+.ig-diff-cell.ig-diff-side-row .ig-diff-code {
+  overflow: visible;
+  text-overflow: clip;
+  padding-right: 24px;
+}
+
+.ig-diff-center-pane {
+  height: 100%;
+  overflow: hidden;
+  position: relative;
+  cursor: col-resize;
+  background: var(--ig-editor-gutter-bg);
+  border-left: 1px solid var(--ig-border-subtle);
+  border-right: 1px solid var(--ig-border-subtle);
+  transition: border-color 100ms ease;
+}
+
+.ig-diff-center-pane:hover,
+.ig-diff-root.dragging-split .ig-diff-center-pane {
+  border-left-color: var(--ig-focus);
+  border-right-color: var(--ig-focus);
+}
+
+.ig-diff-center-inner {
+  position: relative;
+  width: 28px;
+  padding-bottom: 12px;
+}
+
+.ig-diff-center-svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.ig-hunk-gutter-btn.floating {
+  position: absolute;
+  left: 4px;
+}
+
+.ig-diff-collapse-bar.side {
+  justify-content: flex-start;
+  padding: 0 12px;
+}
+
+.ig-diff-collapse-sticky {
+  position: sticky;
+  left: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 /* Side-by-Side Grid */
 .ig-diff-sbs-container {
   position: relative;

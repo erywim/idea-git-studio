@@ -166,6 +166,20 @@
 .ig-merge-code-line {
   display: flex;
   min-height: var(--ig-diff-row-height, 21px);
+  width: max-content;
+  min-width: 100%;
+}
+
+.ig-merge-pane .ig-diff-lno {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+}
+
+.ig-merge-pane .ig-diff-code {
+  overflow: visible;
+  text-overflow: clip;
+  padding-right: 16px;
 }
 
 .ig-merge-gutter {

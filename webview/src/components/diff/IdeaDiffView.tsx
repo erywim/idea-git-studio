@@ -69,12 +69,20 @@ export const IdeaDiffView: React.FC<IdeaDiffViewProps> = ({
   const [draggingSplit, setDraggingSplit] = useState(false);
   const [rowHeight, setRowHeight] = useState<number>(() => readEditorRowHeight());
   const bodyRef = useRef<HTMLDivElement>(null);
+  const leftPaneRef = useRef<HTMLDivElement>(null);
+  const centerPaneRef = useRef<HTMLDivElement>(null);
+  const rightPaneRef = useRef<HTMLDivElement>(null);
+  const scrollingSideRef = useRef<'left' | 'right' | null>(null);
+  const scrollTimerRef = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     const syncRowHeight = () => setRowHeight(readEditorRowHeight());
     syncRowHeight();
     window.addEventListener('ig-editor-theme-changed', syncRowHeight);
-    return () => window.removeEventListener('ig-editor-theme-changed', syncRowHeight);
+    return () => {
+      window.removeEventListener('ig-editor-theme-changed', syncRowHeight);
+      window.clearTimeout(scrollTimerRef.current);
+    };
   }, []);
 
   useEffect(() => {
@@ -83,7 +91,59 @@ export const IdeaDiffView: React.FC<IdeaDiffViewProps> = ({
     if (bodyRef.current) {
       bodyRef.current.scrollTop = 0;
     }
+    if (leftPaneRef.current) {
+      leftPaneRef.current.scrollTop = 0;
+      leftPaneRef.current.scrollLeft = 0;
+    }
+    if (centerPaneRef.current) {
+      centerPaneRef.current.scrollTop = 0;
+    }
+    if (rightPaneRef.current) {
+      rightPaneRef.current.scrollTop = 0;
+      rightPaneRef.current.scrollLeft = 0;
+    }
   }, [diff?.path, diff?.leftLabel, diff?.rightLabel, diff?.whitespaceMode]);
+
+  const handleSidePaneScroll = useCallback((source: 'left' | 'right') => {
+    if (scrollingSideRef.current && scrollingSideRef.current !== source) {
+      return;
+    }
+    scrollingSideRef.current = source;
+    window.clearTimeout(scrollTimerRef.current);
+
+    const src = source === 'left' ? leftPaneRef.current : rightPaneRef.current;
+    const dst = source === 'left' ? rightPaneRef.current : leftPaneRef.current;
+    if (src) {
+      if (dst) {
+        if (dst.scrollTop !== src.scrollTop) {
+          dst.scrollTop = src.scrollTop;
+        }
+        if (dst.scrollLeft !== src.scrollLeft) {
+          dst.scrollLeft = src.scrollLeft;
+        }
+      }
+      if (centerPaneRef.current && centerPaneRef.current.scrollTop !== src.scrollTop) {
+        centerPaneRef.current.scrollTop = src.scrollTop;
+      }
+    }
+
+    scrollTimerRef.current = window.setTimeout(() => {
+      scrollingSideRef.current = null;
+    }, 60);
+  }, []);
+
+  const handleCenterWheel = useCallback((e: React.WheelEvent<HTMLDivElement>) => {
+    const target = rightPaneRef.current ?? leftPaneRef.current;
+    if (!target) {
+      return;
+    }
+    if (e.deltaY !== 0) {
+      target.scrollTop += e.deltaY;
+    }
+    if (e.deltaX !== 0) {
+      target.scrollLeft += e.deltaX;
+    }
+  }, []);
 
   const isAddedFile = Boolean(diff && (diff.status === 'A' || diff.status === '?'));
 
@@ -162,8 +222,15 @@ export const IdeaDiffView: React.FC<IdeaDiffViewProps> = ({
       setActiveHunkIdx(wrapped);
       const targetRow = diff.hunks[wrapped].rowStart;
       const y = rowToVisualY.map.get(targetRow);
-      if (y !== undefined && bodyRef.current) {
-        bodyRef.current.scrollTo({ top: Math.max(0, y - 60), behavior: 'smooth' });
+      if (y !== undefined) {
+        const top = Math.max(0, y - 60);
+        if (leftPaneRef.current && rightPaneRef.current) {
+          leftPaneRef.current.scrollTo({ top, behavior: 'smooth' });
+          rightPaneRef.current.scrollTo({ top, behavior: 'smooth' });
+          centerPaneRef.current?.scrollTo({ top, behavior: 'smooth' });
+        } else if (bodyRef.current) {
+          bodyRef.current.scrollTo({ top, behavior: 'smooth' });
+        }
       }
     },
     [diff, rowToVisualY]
@@ -440,7 +507,10 @@ export const IdeaDiffView: React.FC<IdeaDiffViewProps> = ({
       </div>
 
       {/* Diff Body */}
-      <div ref={bodyRef} className="ig-diff-body">
+      <div
+        ref={bodyRef}
+        className={`ig-diff-body${!isAddedFile && layout === 'side-by-side' && !wordWrap ? ' sbs-split-host' : ''}`}
+      >
         {diff.isBinary ? (
           <div className="ig-empty-state">{diff.binaryMessage || '二进制文件无法显示文本差异'}</div>
         ) : diff.lines.length === 0 ? (
@@ -465,8 +535,202 @@ export const IdeaDiffView: React.FC<IdeaDiffViewProps> = ({
               );
             })}
           </div>
+        ) : layout === 'side-by-side' && !wordWrap ? (
+          /* 3-Column Side-by-Side with Independent Horizontal Scroll & Synced Vertical Scroll */
+          <div className="ig-diff-sbs-3col">
+            {/* Left Pane (Before) */}
+            <div
+              ref={leftPaneRef}
+              className="ig-diff-side-pane left"
+              onScroll={() => handleSidePaneScroll('left')}
+            >
+              <div className="ig-diff-side-content">
+                {blocks.map((block) => {
+                  if (block.kind === 'collapsed') {
+                    return (
+                      <div key={block.id} className="ig-diff-collapse-bar side">
+                        <span className="ig-diff-collapse-sticky">
+                          <span>已折叠 {block.count} 行未更改代码</span>
+                          <button
+                            type="button"
+                            className="ig-diff-collapse-btn"
+                            onClick={() =>
+                              setExpandedRanges((prev) => new Set(prev).add(block.id))
+                            }
+                          >
+                            展开
+                          </button>
+                        </span>
+                      </div>
+                    );
+                  }
+                  const { line, rowIndex } = block;
+                  const hunkEntry = hunkByRowStart.get(rowIndex);
+                  const isActiveHunkStart = hunkEntry?.idx === activeHunkIdx;
+                  const leftClass =
+                    line.type === 'deleted'
+                      ? 'deleted'
+                      : line.type === 'modified'
+                        ? 'modified'
+                        : line.type === 'added'
+                          ? 'empty'
+                          : '';
+                  return (
+                    <div
+                      key={rowIndex}
+                      className={`ig-diff-cell ig-diff-side-row ${leftClass}${isActiveHunkStart ? ' active-hunk-start' : ''}`}
+                    >
+                      <div className="ig-diff-lno">{line.leftLineNumber ?? ''}</div>
+                      <div className="ig-diff-code">
+                        {renderDiffCode(line.leftText, line.leftSegments, diff.language, 'left', line.type)}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Center Gutter (Draggable Splitter + Synced Bezier Connectors + Hunk Actions) */}
+            <div
+              ref={centerPaneRef}
+              className="ig-diff-center-pane"
+              onMouseDown={startSplitDrag}
+              onDoubleClick={() => setSplitRatio(0.5)}
+              onWheel={handleCenterWheel}
+            >
+              <div
+                className="ig-diff-center-inner"
+                style={{ height: Math.max(1, rowToVisualY.totalHeight) }}
+              >
+                {diff.hunks.length > 0 && (
+                  <svg
+                    className="ig-diff-center-svg"
+                    width={GUTTER_WIDTH}
+                    height={rowToVisualY.totalHeight}
+                    viewBox={`0 0 ${GUTTER_WIDTH} ${Math.max(1, rowToVisualY.totalHeight)}`}
+                    preserveAspectRatio="none"
+                  >
+                    {diff.hunks.map((hunk) => {
+                      const yStart = rowToVisualY.map.get(hunk.rowStart);
+                      const yEndRow = rowToVisualY.map.get(hunk.rowEnd);
+                      if (yStart === undefined || yEndRow === undefined) {
+                        return null;
+                      }
+                      const leftH = Math.max(2, hunk.leftCount * rowHeight);
+                      const rightH = Math.max(2, hunk.rightCount * rowHeight);
+                      const y1 = yStart;
+                      const y1End = yStart + leftH;
+                      const y2 = yStart;
+                      const y2End = yStart + rightH;
+                      const fill =
+                        hunk.kind === 'added'
+                          ? 'var(--ig-diff-add-bg)'
+                          : hunk.kind === 'deleted'
+                            ? 'var(--ig-diff-del-bg)'
+                            : 'var(--ig-diff-mod-bg)';
+                      const stroke =
+                        hunk.kind === 'added'
+                          ? 'var(--ig-diff-add-gutter)'
+                          : hunk.kind === 'deleted'
+                            ? 'var(--ig-diff-del-gutter)'
+                            : 'var(--ig-diff-mod-gutter)';
+                      const pathD = `M 0 ${y1} C 14 ${y1}, 14 ${y2}, 28 ${y2} L 28 ${y2End} C 14 ${y2End}, 14 ${y1End}, 0 ${y1End} Z`;
+                      return (
+                        <g key={hunk.id}>
+                          <path d={pathD} fill={fill} />
+                          <path d={`M 0 ${y1} C 14 ${y1}, 14 ${y2}, 28 ${y2}`} fill="none" stroke={stroke} strokeOpacity={0.55} strokeWidth="1" />
+                          <path d={`M 0 ${y1End} C 14 ${y1End}, 14 ${y2End}, 28 ${y2End}`} fill="none" stroke={stroke} strokeOpacity={0.55} strokeWidth="1" />
+                        </g>
+                      );
+                    })}
+                  </svg>
+                )}
+
+                {diff.isWorkingTree &&
+                  onHunkAction &&
+                  diff.hunks.map((hunk) => {
+                    const yStart = rowToVisualY.map.get(hunk.rowStart);
+                    if (yStart === undefined) {
+                      return null;
+                    }
+                    return (
+                      <button
+                        key={hunk.id}
+                        type="button"
+                        className="ig-hunk-gutter-btn floating"
+                        style={{ top: yStart + Math.max(0, (rowHeight - 18) / 2) }}
+                        title={
+                          diff.staged
+                            ? '取消暂存此更改块'
+                            : '还原此更改块 (Revert Hunk)'
+                        }
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onHunkAction(diff.staged ? 'unstage' : 'revert', hunk);
+                        }}
+                      >
+                        <IconRevert size={11} />
+                      </button>
+                    );
+                  })}
+              </div>
+            </div>
+
+            {/* Right Pane (After) */}
+            <div
+              ref={rightPaneRef}
+              className="ig-diff-side-pane right"
+              onScroll={() => handleSidePaneScroll('right')}
+            >
+              <div className="ig-diff-side-content">
+                {blocks.map((block) => {
+                  if (block.kind === 'collapsed') {
+                    return (
+                      <div key={block.id} className="ig-diff-collapse-bar side">
+                        <span className="ig-diff-collapse-sticky">
+                          <span>已折叠 {block.count} 行未更改代码</span>
+                          <button
+                            type="button"
+                            className="ig-diff-collapse-btn"
+                            onClick={() =>
+                              setExpandedRanges((prev) => new Set(prev).add(block.id))
+                            }
+                          >
+                            展开
+                          </button>
+                        </span>
+                      </div>
+                    );
+                  }
+                  const { line, rowIndex } = block;
+                  const hunkEntry = hunkByRowStart.get(rowIndex);
+                  const isActiveHunkStart = hunkEntry?.idx === activeHunkIdx;
+                  const rightClass =
+                    line.type === 'added'
+                      ? 'added'
+                      : line.type === 'modified'
+                        ? 'modified'
+                        : line.type === 'deleted'
+                          ? 'empty'
+                          : '';
+                  return (
+                    <div
+                      key={rowIndex}
+                      className={`ig-diff-cell ig-diff-side-row ${rightClass}${isActiveHunkStart ? ' active-hunk-start' : ''}`}
+                    >
+                      <div className="ig-diff-lno">{line.rightLineNumber ?? ''}</div>
+                      <div className="ig-diff-code">
+                        {renderDiffCode(line.rightText, line.rightSegments, diff.language, 'right', line.type)}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
         ) : layout === 'side-by-side' ? (
-          <div className={`ig-diff-sbs-container${wordWrap ? ' wrap' : ''}`}>
+          /* Wrapped Side-by-Side Row Grid (keeps multi-line wrapped rows aligned) */
+          <div className="ig-diff-sbs-container wrap">
             {/* IDEA Bezier Hunk Connectors in Center Gutter (aligned dynamically to splitRatio & rowHeight) */}
             {!wordWrap && diff.hunks.length > 0 && (
               <svg
