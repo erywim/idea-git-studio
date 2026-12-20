@@ -364,74 +364,105 @@ describe('Edge Cases: Empty Repo, Detached HEAD, Binary Diff, Single-Hunk Revert
     await cli.exec(['rebase', '--abort'], { cwd: repo });
   });
 
-  it('stages tracked unstaged changes on confirmation when continuing rebase after conflicts are resolved', async () => {
-    const repo = path.join(tmpDir, 'rebase-unstaged-continue');
-    await fs.mkdir(repo, { recursive: true });
-    await cli.exec(['init', '-b', 'main'], { cwd: repo });
-    await cli.exec(['config', 'user.name', 'Tester'], { cwd: repo });
-    await cli.exec(['config', 'user.email', 'tester@example.com'], { cwd: repo });
+  it('supports cancel, stash --keep-index, and stage choices when continuing rebase with unstaged changes', async () => {
+    const setupConflictedRebase = async (name: string): Promise<string> => {
+      const repo = path.join(tmpDir, name);
+      await fs.mkdir(repo, { recursive: true });
+      await cli.exec(['init', '-b', 'main'], { cwd: repo });
+      await cli.exec(['config', 'user.name', 'Tester'], { cwd: repo });
+      await cli.exec(['config', 'user.email', 'tester@example.com'], { cwd: repo });
 
-    await fs.writeFile(path.join(repo, 'shared.txt'), 'base\n', 'utf8');
-    await fs.writeFile(path.join(repo, 'helper.txt'), 'v1\n', 'utf8');
-    await cli.exec(['add', '.'], { cwd: repo });
-    await cli.exec(['commit', '-m', 'base'], { cwd: repo });
+      await fs.writeFile(path.join(repo, 'shared.txt'), 'base\n', 'utf8');
+      await fs.writeFile(path.join(repo, 'helper.txt'), 'v1\n', 'utf8');
+      await cli.exec(['add', '.'], { cwd: repo });
+      await cli.exec(['commit', '-m', 'base'], { cwd: repo });
 
-    await cli.exec(['checkout', '-b', 'upstream-branch'], { cwd: repo });
-    await fs.writeFile(path.join(repo, 'shared.txt'), 'upstream\n', 'utf8');
-    await cli.exec(['add', '.'], { cwd: repo });
-    await cli.exec(['commit', '-m', 'upstream'], { cwd: repo });
+      await cli.exec(['checkout', '-b', 'upstream-branch'], { cwd: repo });
+      await fs.writeFile(path.join(repo, 'shared.txt'), 'upstream\n', 'utf8');
+      await cli.exec(['add', '.'], { cwd: repo });
+      await cli.exec(['commit', '-m', 'upstream'], { cwd: repo });
 
-    await cli.exec(['checkout', 'main'], { cwd: repo });
-    await fs.writeFile(path.join(repo, 'shared.txt'), 'main\n', 'utf8');
-    await cli.exec(['add', '.'], { cwd: repo });
-    await cli.exec(['commit', '-m', 'main'], { cwd: repo });
+      await cli.exec(['checkout', 'main'], { cwd: repo });
+      await fs.writeFile(path.join(repo, 'shared.txt'), 'main\n', 'utf8');
+      await cli.exec(['add', '.'], { cwd: repo });
+      await cli.exec(['commit', '-m', 'main'], { cwd: repo });
 
-    const rebaseRes = await cli.exec(['rebase', 'upstream-branch'], {
-      cwd: repo,
-      allowNonZero: true,
-    });
-    assert.notEqual(rebaseRes.exitCode, 0);
+      const rebaseRes = await cli.exec(['rebase', 'upstream-branch'], {
+        cwd: repo,
+        allowNonZero: true,
+      });
+      assert.notEqual(rebaseRes.exitCode, 0);
 
-    // Resolve and stage the conflicted file -> 0 unmerged entries remain
-    await fs.writeFile(path.join(repo, 'shared.txt'), 'merged\n', 'utf8');
-    await ops.stageFiles(repo, ['shared.txt']);
-    assert.deepEqual(await ops.getUnmergedFiles(repo), []);
+      // Resolve and stage the conflicted file -> 0 unmerged entries remain
+      await fs.writeFile(path.join(repo, 'shared.txt'), 'merged\n', 'utf8');
+      await ops.stageFiles(repo, ['shared.txt']);
+      assert.deepEqual(await ops.getUnmergedFiles(repo), []);
+      return repo;
+    };
 
-    // Simulate post-resolution edits: re-edit resolved file + tweak another tracked file + untracked scratch file
-    await fs.writeFile(path.join(repo, 'shared.txt'), 'merged-formatted\n', 'utf8');
-    await fs.writeFile(path.join(repo, 'helper.txt'), 'v2\n', 'utf8');
-    await fs.writeFile(path.join(repo, 'scratch.tmp'), 'keep untracked\n', 'utf8');
+    // 1. Test 'cancel' + 'stage' path (includes unstaged tracked edits into the rebased commit, ignores untracked)
+    const stageRepo = await setupConflictedRebase('rebase-unstaged-stage');
+    await fs.writeFile(path.join(stageRepo, 'shared.txt'), 'merged-formatted\n', 'utf8');
+    await fs.writeFile(path.join(stageRepo, 'helper.txt'), 'v2\n', 'utf8');
+    await fs.writeFile(path.join(stageRepo, 'scratch.tmp'), 'keep untracked\n', 'utf8');
 
-    // Declining the prompt cancels cleanly without failing or staging
     let promptedFiles: string[] = [];
-    const cancelled = await ops.continueOperation(repo, 'rebase', {
-      confirmStageUnstagedBeforeContinue: async (files) => {
+    const cancelled = await ops.continueOperation(stageRepo, 'rebase', {
+      resolveUnstagedBeforeContinue: async (files) => {
         promptedFiles = files;
-        return false;
+        return 'cancel';
       },
     });
-    assert.equal(cancelled, 'cancelled');
+    assert.equal(cancelled.outcome, 'cancelled');
     assert.deepEqual(promptedFiles.sort(), ['helper.txt', 'shared.txt']);
 
-    // Accepting stages ONLY tracked unstaged files (not scratch.tmp) and finishes the rebase cleanly
-    const completed = await ops.continueOperation(repo, 'rebase', {
-      confirmStageUnstagedBeforeContinue: async (files) => {
+    const stagedRes = await ops.continueOperation(stageRepo, 'rebase', {
+      resolveUnstagedBeforeContinue: async (files) => {
         assert.deepEqual(files.sort(), ['helper.txt', 'shared.txt']);
-        return true;
+        return 'stage';
       },
     });
-    assert.equal(completed, 'completed');
+    assert.equal(stagedRes.outcome, 'completed');
+    assert.equal(stagedRes.stashedWip, false);
 
-    const afterSnap = await loadRefsSnapshot(cli, 'rebase-unstaged-continue', repo, [], []);
-    assert.equal(afterSnap.repo.operationState, undefined);
-    assert.equal(afterSnap.repo.headBranch, 'main');
-    assert.equal(await fs.readFile(path.join(repo, 'shared.txt'), 'utf8'), 'merged-formatted\n');
+    const afterStageSnap = await loadRefsSnapshot(cli, 'rebase-unstaged-stage', stageRepo, [], []);
+    assert.equal(afterStageSnap.repo.operationState, undefined);
+    assert.equal(afterStageSnap.repo.headBranch, 'main');
+    assert.equal(await fs.readFile(path.join(stageRepo, 'shared.txt'), 'utf8'), 'merged-formatted\n');
 
-    // Untracked scratch file must NOT have been committed into the rebased commit
     const trackedCheck = await cli.exec(['ls-files', '--error-unmatch', 'scratch.tmp'], {
-      cwd: repo,
+      cwd: stageRepo,
       allowNonZero: true,
     });
     assert.notEqual(trackedCheck.exitCode, 0);
+
+    // 2. Test 'stash' path (IDEA safety model: keeps resolved staged file in commit, stashes unrelated WIP!)
+    const stashRepo = await setupConflictedRebase('rebase-unstaged-stash');
+    await fs.writeFile(path.join(stashRepo, 'helper.txt'), 'unrelated-wip\n', 'utf8');
+
+    const stashedRes = await ops.continueOperation(stashRepo, 'rebase', {
+      resolveUnstagedBeforeContinue: async (files) => {
+        assert.deepEqual(files, ['helper.txt']);
+        return 'stash';
+      },
+    });
+    assert.equal(stashedRes.outcome, 'completed');
+    assert.equal(stashedRes.stashedWip, true);
+
+    const afterStashSnap = await loadRefsSnapshot(cli, 'rebase-unstaged-stash', stashRepo, [], []);
+    assert.equal(afterStashSnap.repo.operationState, undefined);
+    assert.equal(afterStashSnap.repo.headBranch, 'main');
+    // Committed HEAD must NOT contain the unrelated WIP edit
+    assert.equal(
+      (await cli.exec(['show', 'HEAD:helper.txt'], { cwd: stashRepo })).stdout,
+      'v1\n'
+    );
+    assert.equal(
+      (await cli.exec(['show', 'HEAD:shared.txt'], { cwd: stashRepo })).stdout,
+      'merged\n'
+    );
+    // Popping stash restores the unrelated WIP cleanly!
+    await ops.applyStash(stashRepo, 0, true);
+    assert.equal(await fs.readFile(path.join(stashRepo, 'helper.txt'), 'utf8'), 'unrelated-wip\n');
   });
 });

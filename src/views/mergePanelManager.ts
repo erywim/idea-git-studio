@@ -3,7 +3,7 @@ import path from 'node:path';
 import * as vscode from 'vscode';
 import { getGitErrorMessage, GitCli } from '../git/cli';
 import { loadThreeWayMergeFile } from '../git/details';
-import { GitOperations } from '../git/operations';
+import { GitOperations, type UnstagedBeforeContinueChoice } from '../git/operations';
 import { RepoManager } from '../git/repoManager';
 import type {
   ExtToMergeEditorMessage,
@@ -31,10 +31,11 @@ export class MergePanelManager implements vscode.Disposable {
     private readonly repoManager: RepoManager,
     private readonly stateService: WorkspaceStateService,
     private readonly onResolved: () => Promise<void>,
-    private readonly confirmStageUnstagedBeforeContinue?: (
+    private readonly resolveUnstagedBeforeContinue?: (
       files: string[],
       opLabel: string
-    ) => Promise<boolean>
+    ) => Promise<UnstagedBeforeContinueChoice>,
+    private readonly onStashedWipRestorable?: (repoRoot: string, opLabel: string) => void
   ) {}
 
   async openMergeForRepo(repoId?: string, initialFile?: string): Promise<void> {
@@ -208,11 +209,20 @@ export class MergePanelManager implements vscode.Disposable {
         }
         try {
           const res = await this.ops.continueOperation(repoRoot, opState.kind, {
-            confirmStageUnstagedBeforeContinue: this.confirmStageUnstagedBeforeContinue,
+            resolveUnstagedBeforeContinue: this.resolveUnstagedBeforeContinue,
           });
           await this.onResolved();
-          if (res === 'completed') {
-            vscode.window.showInformationMessage(`已完成 ${opState.label}。`);
+          if (res.outcome === 'completed') {
+            const afterSnap = await this.repoManager.loadSnapshot(repoId, [], []);
+            if (res.stashedWip && !afterSnap?.repo.operationState) {
+              this.onStashedWipRestorable?.(repoRoot, opState.label);
+            } else {
+              vscode.window.showInformationMessage(
+                res.skippedEmpty
+                  ? `已自动跳过空提交并完成 ${opState.label}。`
+                  : `已完成 ${opState.label}。`
+              );
+            }
           }
         } catch (err) {
           await this.onResolved();

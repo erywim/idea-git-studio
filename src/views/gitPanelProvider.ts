@@ -25,6 +25,7 @@ export interface GitPanelHostHooks {
   onMutated: () => Promise<void>;
   onUndoCommitPrefill: (message: string) => void;
   buildOpCallbacks: (repoRoot: string) => OperationCallbacks;
+  onStashedWipRestorable?: (repoRoot: string, opLabel: string) => void;
 }
 
 export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disposable {
@@ -703,8 +704,18 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
               this.hooks.buildOpCallbacks(repo.rootPath)
             );
             await this.hooks.onMutated();
-            if (res === 'completed') {
-              this.post({ type: 'toast', level: 'info', message: `已继续完成 ${opState.label}。` });
+            if (res.outcome === 'completed') {
+              const afterSnap = await this.repoManager.loadSnapshot(repo.id, [], []);
+              if (res.stashedWip && !afterSnap?.repo.operationState) {
+                this.hooks.onStashedWipRestorable?.(repo.rootPath, opState.label);
+              }
+              this.post({
+                type: 'toast',
+                level: 'info',
+                message: res.skippedEmpty
+                  ? `已自动跳过空提交并完成 ${opState.label}。`
+                  : `已继续完成 ${opState.label}。`,
+              });
             }
           } else if (opState && msg.action === 'abort') {
             await this.ops.abortOperation(repo.rootPath, opState.kind);

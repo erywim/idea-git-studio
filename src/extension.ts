@@ -1,7 +1,11 @@
 import path from 'node:path';
 import * as vscode from 'vscode';
 import { getGitErrorMessage, GitCli, isMergeConflictError } from './git/cli';
-import { GitOperations, type OperationCallbacks } from './git/operations';
+import {
+  GitOperations,
+  type OperationCallbacks,
+  type UnstagedBeforeContinueChoice,
+} from './git/operations';
 import { buildRemoteLink } from './git/remoteUrl';
 import { RepoManager } from './git/repoManager';
 import { BlameController } from './services/blameController';
@@ -53,19 +57,54 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     refreshAllViews
   );
 
-  const confirmStageUnstagedBeforeContinue = async (
+  const resolveUnstagedBeforeContinue = async (
     files: string[],
     opLabel: string
-  ): Promise<boolean> => {
+  ): Promise<UnstagedBeforeContinueChoice> => {
     const preview = files.slice(0, 5).join('\n');
     const more = files.length > 5 ? `\n…等共 ${files.length} 个文件` : '';
-    const actionLabel = `暂存并继续 ${opLabel}`;
+    const stashBtn = '先储藏未暂存修改并继续 (推荐)';
+    const stageBtn = '暂存并编入当前提交继续 (git add)';
     const choice = await vscode.window.showWarningMessage(
-      `继续 ${opLabel} 需要先暂存 ${files.length} 个未暂存的修改文件（否则 Git 会提示 "You must edit all merge conflicts..."）：\n\n${preview}${more}\n\n是否暂存这些已跟踪文件的修改并继续 ${opLabel}？`,
+      `继续 ${opLabel} 前检测到 ${files.length} 个未暂存的已跟踪修改：\n\n${preview}${more}\n\n•「先储藏未暂存修改并继续」：保留暂存区已解决的冲突，将未暂存修改存进 Stash（不混入当前历史提交，完成后可恢复）。\n•「暂存并编入当前提交继续」：执行 git add 将上述修改一并编入当前重放的 commit。`,
       { modal: true },
-      actionLabel
+      stashBtn,
+      stageBtn
     );
-    return choice === actionLabel;
+    if (choice === stashBtn) {
+      return 'stash';
+    }
+    if (choice === stageBtn) {
+      return 'stage';
+    }
+    return 'cancel';
+  };
+
+  const promptRestoreStashedWip = (repoRoot: string, opLabel: string): void => {
+    const popBtn = '立即恢复 (Stash Pop)';
+    void vscode.window
+      .showInformationMessage(
+        `已完成 ${opLabel}！之前临时储藏的未暂存修改已保存在 Stash 中。`,
+        popBtn
+      )
+      .then(async (choice) => {
+        if (choice !== popBtn) {
+          return;
+        }
+        try {
+          await ops.applyStash(repoRoot, 0, true);
+          await refreshAllViews();
+          vscode.window.showInformationMessage('已恢复之前储藏的本地修改。');
+        } catch (err) {
+          await refreshAllViews();
+          const unmerged = await ops.getUnmergedFiles(repoRoot);
+          if (unmerged.length > 0 || isMergeConflictError(err)) {
+            await buildOpCallbacks(repoRoot).onConflictsDetected?.(unmerged);
+          } else {
+            vscode.window.showErrorMessage(`恢复储藏失败：${getGitErrorMessage(err)}`);
+          }
+        }
+      });
   };
 
   const mergeManager = new MergePanelManager(
@@ -75,7 +114,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     repoManager,
     stateService,
     refreshAllViews,
-    confirmStageUnstagedBeforeContinue
+    resolveUnstagedBeforeContinue,
+    promptRestoreStashedWip
   );
 
   const blameController = new BlameController(cli, repoManager, stateService);
@@ -105,7 +145,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       );
       return choice === '强制删除';
     },
-    confirmStageUnstagedBeforeContinue,
+    resolveUnstagedBeforeContinue,
     onConflictsDetected: async (conflictedFiles) => {
       // Refresh views immediately and show quick-action prompt WITHOUT blocking
       // withProgress — otherwise ignoring the toast leaves "正在变基拉取..." spinning forever.
@@ -151,6 +191,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         })();
       },
       buildOpCallbacks,
+      onStashedWipRestorable: promptRestoreStashedWip,
     }
   );
 
@@ -167,6 +208,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       onMutated: refreshAllViews,
       onUndoCommitPrefill: (message) => commitViewProvider.prefillCommitMessage(message),
       buildOpCallbacks,
+      onStashedWipRestorable: promptRestoreStashedWip,
     }
   );
 

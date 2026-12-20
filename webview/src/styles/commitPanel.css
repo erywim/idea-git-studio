@@ -257,7 +257,18 @@ body.vscode-light .ig-commit-tab.active {
   margin-left: auto;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
+}
+
+.ig-section-warn-pill {
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(229, 181, 103, 0.18);
+  color: var(--ig-ref-head);
+  flex-shrink: 0;
 }
 
 /* Commit Sidebar FileTree Variant */

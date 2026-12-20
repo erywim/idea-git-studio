@@ -256,6 +256,15 @@ export function isMergeConflictError(error: unknown): boolean {
   );
 }
 
+export function isRebaseNoChangesError(error: unknown): boolean {
+  const text = getGitErrorMessage(error, '');
+  return (
+    text.includes("No changes - did you forget to use 'git add'?") ||
+    text.includes('The previous cherry-pick is now empty') ||
+    text.includes('nothing to commit, working tree clean')
+  );
+}
+
 export function parseUntrackedOverwriteFiles(error: unknown): string[] {
   const text = getGitErrorMessage(error, '');
   const files: string[] = [];

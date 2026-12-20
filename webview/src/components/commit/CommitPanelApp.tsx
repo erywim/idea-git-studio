@@ -273,19 +273,17 @@ export const CommitPanelApp: React.FC = () => {
       },
       { id: 'open', label: '编辑源文件', onClick: () => post({ type: 'openFile', path: file.path }) },
       { type: 'separator' },
-      ...(status?.mode === 'staging'
+      ...(status?.mode === 'staging' || status?.repo.operationState
         ? staged
           ? [{ id: 'unstage', label: '取消暂存 (Unstage)', onClick: () => post({ type: 'unstageFiles', paths: [file.path] }) }]
-          : [{ id: 'stage', label: '暂存文件 (Stage)', onClick: () => post({ type: 'stageFiles', paths: [file.path] }) }]
-        : status?.repo.operationState
-          ? [
+          : [
               {
-                id: 'stageResolved',
-                label: file.status === 'U' ? '标记冲突已解决 (git add)' : '暂存更改 (git add)',
+                id: 'stage',
+                label: file.status === 'U' ? '标记冲突已解决 (git add)' : '暂存文件 (git add)',
                 onClick: () => post({ type: 'stageFiles', paths: [file.path] }),
               },
             ]
-          : []),
+        : []),
       ...(status?.mode === 'changelists' && file.status !== '?' && status.changelists.length > 1
         ? status.changelists
             .filter((cl) => cl.id !== file.changelistId)
@@ -780,7 +778,289 @@ export const CommitPanelApp: React.FC = () => {
               </div>
             )}
 
-            {status.mode === 'changelists' ? (
+            {opState ? (
+              /* During Rebase / Merge / Cherry-Pick / Revert: always split Staged vs Unstaged vs Untracked
+                 so users can immediately see which files will be included in the current commit vs block continue. */
+              <>
+                <div className="ig-section-block">
+                  <div className="ig-section-header" onClick={() => toggleSection('op-staged')}>
+                    <span className="ig-section-chevron">
+                      {collapsedSections.has('op-staged') ? (
+                        <IconChevronRight size={12} />
+                      ) : (
+                        <IconChevronDown size={12} />
+                      )}
+                    </span>
+                    <span
+                      className="ig-section-title"
+                      title={
+                        isEn
+                          ? 'Staged files that will be committed when continuing'
+                          : '继续后将编入当前提交的已暂存更改'
+                      }
+                    >
+                      {isEn ? 'STAGED' : '已暂存'}
+                    </span>
+                    <span className="ig-section-count">
+                      {formatSectionCount(status.stagedFiles.length)}
+                    </span>
+                    {status.stagedFiles.length > 0 && (
+                      <div className="ig-section-actions">
+                        <button
+                          type="button"
+                          className="ig-section-link"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            post({ type: 'unstageFiles', paths: status.stagedFiles.map((f) => f.path) });
+                          }}
+                        >
+                          {isEn ? 'UNSTAGE ALL' : '全部取消'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  {!collapsedSections.has('op-staged') && (
+                    <FileTree
+                      variant="commit"
+                      files={status.stagedFiles}
+                      groupByDirectory={groupByDir}
+                      compactMiddlePackages={compactMiddlePackages}
+                      selectedPath={selectedFile?.staged ? selectedFile.file.path : undefined}
+                      showStatusBadge
+                      formatFileCount={formatFolderCount}
+                      onSelectFile={(f) => setSelectedFile({ file: f, staged: true })}
+                      onClickFile={(f, idx) =>
+                        post({
+                          type: 'openDiff',
+                          file: f,
+                          files: status.stagedFiles,
+                          activeIndex: idx,
+                          staged: true,
+                          preserveFocus: true,
+                        })
+                      }
+                      onDoubleClickFile={(f, idx) =>
+                        post({
+                          type: 'openDiff',
+                          file: f,
+                          files: status.stagedFiles,
+                          activeIndex: idx,
+                          staged: true,
+                          preserveFocus: false,
+                        })
+                      }
+                      onContextMenuFile={(e, f, idx) => openFileMenu(e, f, status.stagedFiles, idx, true)}
+                      renderFileActions={(f) => (
+                        <button
+                          type="button"
+                          className="ig-mini-btn"
+                          title={isEn ? 'Unstage' : '取消暂存'}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            post({ type: 'unstageFiles', paths: [f.path] });
+                          }}
+                        >
+                          −
+                        </button>
+                      )}
+                      emptyText={isEn ? 'No staged changes' : '暂无已暂存更改'}
+                      expandSignal={expandSig}
+                      collapseSignal={collapseSig}
+                    />
+                  )}
+                </div>
+
+                {(status.unstagedFiles.length > 0 || status.mode === 'staging') && (
+                  <div className="ig-section-block">
+                    <div className="ig-section-header" onClick={() => toggleSection('op-unstaged')}>
+                      <span className="ig-section-chevron">
+                        {collapsedSections.has('op-unstaged') ? (
+                          <IconChevronRight size={12} />
+                        ) : (
+                          <IconChevronDown size={12} />
+                        )}
+                      </span>
+                      <span className="ig-section-title">{isEn ? 'UNSTAGED' : '未暂存'}</span>
+                      <span className="ig-section-count">
+                        {formatSectionCount(status.unstagedFiles.length)}
+                      </span>
+                      {opState.kind === 'rebase' && status.unstagedFiles.length > 0 && (
+                        <span
+                          className="ig-section-warn-pill"
+                          title={
+                            isEn
+                              ? 'Git requires unstaged tracked files to be stashed or staged before rebase --continue'
+                              : '存在未暂存修改时 Git 会阻止继续 Rebase，可先储藏 (Stash) 或暂存'
+                          }
+                        >
+                          {isEn ? 'blocks continue' : '阻拦继续'}
+                        </span>
+                      )}
+                      {status.unstagedFiles.length > 0 && (
+                        <div className="ig-section-actions">
+                          {opState.kind === 'rebase' && (
+                            <button
+                              type="button"
+                              className="ig-section-link"
+                              title={
+                                isEn
+                                  ? 'Stash unstaged changes while keeping staged files (git stash --keep-index)'
+                                  : '保留已暂存文件，仅将未暂存修改存入 Stash (git stash --keep-index)'
+                              }
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                post({
+                                  type: 'stashCreate',
+                                  message: `Rebase WIP (${opState.branch || status.repo.headBranch})`,
+                                  includeUntracked: false,
+                                  keepIndex: true,
+                                });
+                              }}
+                            >
+                              {isEn ? 'STASH' : '储藏'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="ig-section-link"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              post({
+                                type: 'stageFiles',
+                                paths: status.unstagedFiles.map((f) => f.path),
+                              });
+                            }}
+                          >
+                            {isEn ? 'STAGE ALL' : '全部暂存'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                    {!collapsedSections.has('op-unstaged') && (
+                      <FileTree
+                        variant="commit"
+                        files={status.unstagedFiles}
+                        groupByDirectory={groupByDir}
+                        compactMiddlePackages={compactMiddlePackages}
+                        selectedPath={selectedFile && !selectedFile.staged ? selectedFile.file.path : undefined}
+                        showStatusBadge
+                        formatFileCount={formatFolderCount}
+                        onSelectFile={(f) => setSelectedFile({ file: f, staged: false })}
+                        onClickFile={(f, idx) =>
+                          post({
+                            type: 'openDiff',
+                            file: f,
+                            files: status.unstagedFiles,
+                            activeIndex: idx,
+                            staged: false,
+                            preserveFocus: true,
+                          })
+                        }
+                        onDoubleClickFile={(f, idx) =>
+                          post({
+                            type: 'openDiff',
+                            file: f,
+                            files: status.unstagedFiles,
+                            activeIndex: idx,
+                            staged: false,
+                            preserveFocus: false,
+                          })
+                        }
+                        onContextMenuFile={(e, f, idx) =>
+                          openFileMenu(e, f, status.unstagedFiles, idx, false)
+                        }
+                        renderFileActions={(f) => (
+                          <button
+                            type="button"
+                            className="ig-mini-btn"
+                            title={isEn ? 'Stage file (git add)' : '暂存文件 (git add)'}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              post({ type: 'stageFiles', paths: [f.path] });
+                            }}
+                          >
+                            +
+                          </button>
+                        )}
+                        emptyText={isEn ? 'No unstaged changes' : '无未暂存更改'}
+                        expandSignal={expandSig}
+                        collapseSignal={collapseSig}
+                      />
+                    )}
+                  </div>
+                )}
+
+                {status.untrackedFiles.length > 0 && (
+                  <div className="ig-section-block">
+                    <div className="ig-section-header" onClick={() => toggleSection('op-untracked')}>
+                      <span className="ig-section-chevron">
+                        {collapsedSections.has('op-untracked') ? (
+                          <IconChevronRight size={12} />
+                        ) : (
+                          <IconChevronDown size={12} />
+                        )}
+                      </span>
+                      <span className="ig-section-title">
+                        {isEn ? 'UNVERSIONED FILES' : '未版本控制的文件'}
+                      </span>
+                      <span className="ig-section-count">
+                        {formatSectionCount(status.untrackedFiles.length)}
+                      </span>
+                    </div>
+                    {!collapsedSections.has('op-untracked') && (
+                      <FileTree
+                        variant="commit"
+                        files={status.untrackedFiles}
+                        groupByDirectory={groupByDir}
+                        compactMiddlePackages={compactMiddlePackages}
+                        selectedPath={selectedFile && !selectedFile.staged ? selectedFile.file.path : undefined}
+                        showStatusBadge
+                        formatFileCount={formatFolderCount}
+                        onSelectFile={(f) => setSelectedFile({ file: f, staged: false })}
+                        onClickFile={(f, idx) =>
+                          post({
+                            type: 'openDiff',
+                            file: f,
+                            files: status.untrackedFiles,
+                            activeIndex: idx,
+                            staged: false,
+                            preserveFocus: true,
+                          })
+                        }
+                        onDoubleClickFile={(f, idx) =>
+                          post({
+                            type: 'openDiff',
+                            file: f,
+                            files: status.untrackedFiles,
+                            activeIndex: idx,
+                            staged: false,
+                            preserveFocus: false,
+                          })
+                        }
+                        onContextMenuFile={(e, f, idx) =>
+                          openFileMenu(e, f, status.untrackedFiles, idx, false)
+                        }
+                        renderFileActions={(f) => (
+                          <button
+                            type="button"
+                            className="ig-mini-btn"
+                            title={isEn ? 'Stage file (git add)' : '暂存文件 (git add)'}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              post({ type: 'stageFiles', paths: [f.path] });
+                            }}
+                          >
+                            +
+                          </button>
+                        )}
+                        expandSignal={expandSig}
+                        collapseSignal={collapseSig}
+                      />
+                    )}
+                  </div>
+                )}
+              </>
+            ) : status.mode === 'changelists' ? (
               /* IDEA Changelists Mode */
               <>
                 {status.changelists.map((cl) => {

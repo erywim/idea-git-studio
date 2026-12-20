@@ -14,6 +14,7 @@ import {
   GitCommandError,
   isLocalChangesOverwriteError,
   isMergeConflictError,
+  isRebaseNoChangesError,
   isUntrackedOverwriteError,
   parseUntrackedOverwriteFiles,
 } from './cli';
@@ -24,11 +25,22 @@ import { loadWorkingTreeStatus, readShelfPatch, removeShelfEntry, saveShelf } fr
 
 export type SmartCheckoutChoice = 'backup' | 'stash' | 'cancel';
 
+export type UnstagedBeforeContinueChoice = 'stash' | 'stage' | 'cancel';
+
+export interface ContinueOperationResult {
+  outcome: 'completed' | 'cancelled';
+  stashedWip?: boolean;
+  skippedEmpty?: boolean;
+}
+
 export interface OperationCallbacks {
   confirmUntrackedBackup?: (files: string[]) => Promise<boolean>;
   confirmStashAndRetry?: (actionLabel: string) => Promise<boolean>;
   confirmForceDeleteBranch?: (branchName: string, reason: string) => Promise<boolean>;
-  confirmStageUnstagedBeforeContinue?: (files: string[], opLabel: string) => Promise<boolean>;
+  resolveUnstagedBeforeContinue?: (
+    files: string[],
+    opLabel: string
+  ) => Promise<UnstagedBeforeContinueChoice>;
   onConflictsDetected?: (conflictedFiles: string[]) => Promise<void>;
 }
 
@@ -1165,7 +1177,7 @@ export class GitOperations {
     repoRoot: string,
     kind: 'merge' | 'rebase' | 'cherry-pick' | 'revert',
     callbacks: OperationCallbacks = {}
-  ): Promise<'completed' | 'cancelled'> {
+  ): Promise<ContinueOperationResult> {
     const unmerged = await this.getUnmergedFiles(repoRoot);
     if (unmerged.length > 0) {
       if (callbacks.onConflictsDetected) {
@@ -1178,18 +1190,30 @@ export class GitOperations {
       );
     }
 
+    let stashedWip = false;
     if (kind === 'rebase') {
       // Git rejects `git rebase --continue` with the misleading message
       // "You must edit all merge conflicts and then mark them as resolved using git add"
       // whenever ANY tracked file has unstaged modifications — even with 0 unmerged conflicts.
+      // Let the user explicitly choose between preserving unstaged WIP via `stash --keep-index`
+      // (IntelliJ IDEA safety model) or staging them into the current rebased commit.
       const working = await loadWorkingTreeStatus(this.cli, repoRoot);
       const unstagedPaths = working.unstagedFiles.map((f) => f.path);
-      if (unstagedPaths.length > 0 && callbacks.confirmStageUnstagedBeforeContinue) {
-        const ok = await callbacks.confirmStageUnstagedBeforeContinue(unstagedPaths, 'Rebase');
-        if (!ok) {
-          return 'cancelled';
+      if (unstagedPaths.length > 0 && callbacks.resolveUnstagedBeforeContinue) {
+        const choice = await callbacks.resolveUnstagedBeforeContinue(unstagedPaths, 'Rebase');
+        if (choice === 'cancel') {
+          return { outcome: 'cancelled' };
         }
-        await this.stageFiles(repoRoot, unstagedPaths);
+        if (choice === 'stash') {
+          await this.createStash(repoRoot, {
+            message: `IDEA Git rebase WIP ${new Date().toISOString()}`,
+            includeUntracked: false,
+            keepIndex: true,
+          });
+          stashedWip = true;
+        } else {
+          await this.stageFiles(repoRoot, unstagedPaths);
+        }
       }
     }
 
@@ -1204,8 +1228,26 @@ export class GitOperations {
       } else {
         await this.cli.exec(['revert', '--continue'], { cwd: repoRoot, env });
       }
-      return 'completed';
+      return { outcome: 'completed', stashedWip };
     } catch (error) {
+      // Match IntelliJ IDEA GitRebaseProcess: if resolving conflicts made the rebased commit empty,
+      // automatically run `git rebase --skip` instead of failing.
+      if (kind === 'rebase' && isRebaseNoChangesError(error)) {
+        const stillUnmerged = await this.getUnmergedFiles(repoRoot);
+        if (stillUnmerged.length === 0) {
+          try {
+            await this.cli.exec(['rebase', '--skip'], { cwd: repoRoot, env });
+            return { outcome: 'completed', stashedWip, skippedEmpty: true };
+          } catch (skipErr) {
+            const skipUnmerged = await this.getUnmergedFiles(repoRoot);
+            if ((skipUnmerged.length > 0 || isMergeConflictError(skipErr)) && callbacks.onConflictsDetected) {
+              await callbacks.onConflictsDetected(skipUnmerged);
+            }
+            throw skipErr;
+          }
+        }
+      }
+
       const nextUnmerged = await this.getUnmergedFiles(repoRoot);
       if ((nextUnmerged.length > 0 || isMergeConflictError(error)) && callbacks.onConflictsDetected) {
         await callbacks.onConflictsDetected(nextUnmerged);
