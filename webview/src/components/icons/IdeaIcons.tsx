@@ -345,3 +345,12 @@ export const IconCheck: React.FC<IconProps> = ({ size = 13, className, color }) 
     <path d="M3 8.3L6.3 11.6L13 4.6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 );
+
+/** Linked workspace / Git worktree icon */
+export const IconWorktree: React.FC<IconProps> = ({ size = 14, className, color }) => (
+  <svg {...base(size, className, color)}>
+    <rect x="2" y="2.5" width="5.2" height="4.5" rx="1" stroke="currentColor" strokeWidth="1.25" />
+    <rect x="8.8" y="9" width="5.2" height="4.5" rx="1" stroke="currentColor" strokeWidth="1.25" />
+    <path d="M4.6 7V10.5C4.6 11.1 5.05 11.5 5.65 11.5H8.8" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);

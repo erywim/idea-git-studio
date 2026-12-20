@@ -152,9 +152,62 @@
 body.vscode-light .ig-ahead { color: #1a7f37; }
 body.vscode-light .ig-behind { color: #0969da; }
 
+.ig-branch-row-trailing {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.ig-branch-wt-btn {
+  padding: 0;
+  width: 17px;
+  height: 17px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--ig-focus);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+.ig-branch-wt-btn:hover {
+  opacity: 1;
+  background: rgba(53, 116, 240, 0.22);
+}
+.ig-branch-wt-btn.prunable {
+  color: var(--ig-status-conflict);
+}
+.ig-branch-row.selected .ig-branch-wt-btn {
+  color: var(--ig-selection-fg);
+}
+.ig-branch-row.selected .ig-branch-wt-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.ig-branch-manage-btn {
+  margin-left: auto;
+  padding: 0 5px;
+  height: 17px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--ig-focus);
+  font-size: 11px;
+  font-family: var(--ig-font-ui);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.ig-branch-manage-btn:hover {
+  background: rgba(53, 116, 240, 0.16);
+}
+
 .ig-branch-fav-btn {
   opacity: 0;
-  margin-left: auto;
   padding: 0;
   width: 16px;
   height: 16px;
@@ -173,6 +226,27 @@ body.vscode-light .ig-behind { color: #0969da; }
 }
 .ig-branch-fav-btn.starred {
   color: var(--ig-ref-head);
+}
+
+.ig-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: rgba(53, 116, 240, 0.22);
+  color: var(--ig-fg-strong);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+body.vscode-light .ig-tab-badge {
+  background: rgba(53, 116, 240, 0.14);
+  color: #175cd3;
 }
 
 /* Center Log Toolbar (exact IDEA 2025.3 filter row) */
@@ -251,16 +325,13 @@ body.vscode-light .ig-behind { color: #0969da; }
 .ig-filter-chip {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
   height: 22px;
-  padding: 0 6px;
   border: 1px solid transparent;
   border-radius: 4px;
   background: transparent;
   color: var(--ig-fg-muted);
   font-size: 12px;
   font-family: var(--ig-font-ui);
-  cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -274,6 +345,76 @@ body.vscode-light .ig-behind { color: #0969da; }
   background: rgba(53, 116, 240, 0.16);
   border-color: rgba(53, 116, 240, 0.35);
   color: var(--ig-fg);
+}
+
+.ig-filter-chip.active:hover {
+  background: rgba(53, 116, 240, 0.2);
+  color: var(--ig-fg-strong);
+}
+
+body.vscode-light .ig-filter-chip.active {
+  background: rgba(53, 116, 240, 0.11);
+  border-color: rgba(53, 116, 240, 0.32);
+  color: var(--ig-fg-strong);
+}
+
+body.vscode-light .ig-filter-chip.active:hover {
+  background: rgba(53, 116, 240, 0.16);
+}
+
+.ig-filter-chip-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 100%;
+  padding: 0 6px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ig-filter-chip.active .ig-filter-chip-trigger {
+  padding: 0 3px 0 6px;
+}
+
+.ig-filter-chip-label {
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ig-filter-chip-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  margin: 0 2px 0 1px;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  opacity: 0.78;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ig-filter-chip-clear:hover {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--ig-fg-strong);
+}
+
+body.vscode-light .ig-filter-chip-clear:hover {
+  background: rgba(0, 0, 0, 0.09);
+  color: var(--ig-fg-strong);
 }
 
 /* Commit Table (headerless IDEA 2025.3 layout + invisible full-height column resizers) */
@@ -404,9 +545,40 @@ body.vscode-light .ig-behind { color: #0969da; }
   text-overflow: ellipsis;
 }
 
+.ig-ref-chip > span,
+.ig-ref-chip-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .ig-ref-chip.head {
   border-color: rgba(229, 181, 103, 0.55);
   font-weight: 500;
+}
+
+.ig-ref-chip-toggle {
+  cursor: pointer;
+  color: var(--ig-focus);
+  font-family: var(--ig-font-ui);
+  font-weight: 500;
+  border-color: rgba(53, 116, 240, 0.35);
+  background: rgba(53, 116, 240, 0.12);
+  transition: background-color 100ms ease, border-color 100ms ease;
+}
+
+.ig-ref-chip-toggle:hover {
+  background: rgba(53, 116, 240, 0.22);
+  border-color: rgba(53, 116, 240, 0.55);
+}
+
+body.vscode-light .ig-ref-chip-toggle {
+  background: rgba(53, 116, 240, 0.08);
+  border-color: rgba(53, 116, 240, 0.3);
+}
+
+body.vscode-light .ig-ref-chip-toggle:hover {
+  background: rgba(53, 116, 240, 0.16);
 }
 
 .ig-commit-author {
@@ -480,7 +652,7 @@ body.vscode-light .ig-behind { color: #0969da; }
 
 .ig-meta-grid {
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: auto minmax(0, 1fr);
   gap: 4px 10px;
   font-size: 11.5px;
   color: var(--ig-fg-muted);
@@ -528,6 +700,11 @@ body.vscode-light .ig-behind { color: #0969da; }
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
+  min-width: 0;
+}
+
+.ig-meta-branches .ig-ref-chip {
+  max-width: 100%;
 }
 
 /* Console Tab */
@@ -595,4 +772,278 @@ body.vscode-light .ig-behind { color: #0969da; }
 .ig-rebase-row.dropped {
   opacity: 0.45;
   text-decoration: line-through;
+}
+
+/* Dedicated Worktrees Management Tab */
+.ig-worktrees-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--ig-bg);
+  min-width: 0;
+}
+
+.ig-wt-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--ig-border);
+  flex-shrink: 0;
+  overflow-x: auto;
+}
+
+.ig-wt-scope-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.ig-wt-scope-btn {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ig-fg-muted);
+  font-size: 11.5px;
+  font-family: var(--ig-font-ui);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ig-wt-scope-btn:hover {
+  background: var(--ig-hover);
+  color: var(--ig-fg);
+}
+
+.ig-wt-scope-btn.active {
+  background: rgba(53, 116, 240, 0.16);
+  border-color: rgba(53, 116, 240, 0.35);
+  color: var(--ig-fg-strong);
+}
+
+.ig-wt-scope-btn.danger.active {
+  background: rgba(247, 84, 100, 0.16);
+  border-color: rgba(247, 84, 100, 0.4);
+  color: var(--ig-status-conflict);
+}
+
+.ig-wt-toolbar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  font-size: 11.5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ig-wt-list {
+  flex: 1;
+  overflow: auto;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ig-wt-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 5px;
+  border: 1px solid var(--ig-border-subtle);
+  background: var(--ig-surface);
+  transition: border-color 100ms ease, background-color 100ms ease;
+}
+
+.ig-wt-row:hover {
+  border-color: var(--ig-border);
+  background: var(--ig-hover);
+}
+
+.ig-wt-row.current {
+  border-color: rgba(229, 181, 103, 0.42);
+}
+
+.ig-wt-row.prunable {
+  border-style: dashed;
+  border-color: rgba(247, 84, 100, 0.4);
+  opacity: 0.85;
+}
+
+.ig-wt-row-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  background: var(--ig-ref-bg);
+  flex-shrink: 0;
+}
+
+.ig-wt-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ig-wt-row-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.ig-wt-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ig-fg-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.ig-wt-folder-hint {
+  font-size: 11px;
+  color: var(--ig-fg-muted);
+  white-space: nowrap;
+}
+
+.ig-wt-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 3px;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.ig-wt-badge.current {
+  background: rgba(229, 181, 103, 0.18);
+  border: 1px solid rgba(229, 181, 103, 0.45);
+  color: var(--ig-ref-head);
+}
+
+.ig-wt-badge.main {
+  background: var(--ig-ref-bg);
+  border: 1px solid var(--ig-ref-border);
+  color: var(--ig-fg-muted);
+}
+
+.ig-wt-badge.dirty {
+  background: rgba(53, 116, 240, 0.16);
+  border: 1px solid rgba(53, 116, 240, 0.35);
+  color: var(--ig-status-modified);
+}
+
+.ig-wt-badge.clean {
+  background: rgba(106, 171, 115, 0.13);
+  border: 1px solid rgba(106, 171, 115, 0.3);
+  color: var(--ig-status-added);
+}
+
+.ig-wt-badge.warn {
+  background: rgba(229, 181, 103, 0.18);
+  border: 1px solid rgba(229, 181, 103, 0.4);
+  color: var(--ig-ref-head);
+}
+
+.ig-wt-badge.danger {
+  background: rgba(247, 84, 100, 0.16);
+  border: 1px solid rgba(247, 84, 100, 0.4);
+  color: var(--ig-status-conflict);
+}
+
+.ig-wt-row-sub {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--ig-fg-muted);
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.ig-wt-path {
+  font-family: var(--ig-font-mono);
+  font-size: 11px;
+  color: var(--ig-fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 520px;
+}
+
+.ig-wt-commit {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 440px;
+}
+
+.ig-wt-hash {
+  font-family: var(--ig-font-mono);
+  font-size: 10.5px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--ig-ref-bg);
+  color: var(--ig-focus);
+  flex-shrink: 0;
+}
+
+.ig-wt-subject {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ig-fg);
+}
+
+.ig-wt-date {
+  flex-shrink: 0;
+  opacity: 0.8;
+}
+
+.ig-wt-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.ig-wt-open-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.ig-wt-del-btn:hover {
+  color: var(--ig-status-conflict);
+}
+
+.ig-wt-hint {
+  margin-top: 6px;
+  padding: 10px 12px;
+  border-radius: 5px;
+  border: 1px dashed var(--ig-border);
+  font-size: 11.5px;
+  color: var(--ig-fg-muted);
 }

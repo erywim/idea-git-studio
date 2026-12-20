@@ -84,6 +84,18 @@ export interface UpdateBranchResult {
   toHash?: string;
 }
 
+export function suggestWorktreePath(repoRoot: string, branchName: string): string {
+  const resolvedRoot = path.resolve(repoRoot);
+  const parentDir = path.dirname(resolvedRoot);
+  const repoBase = path.basename(resolvedRoot) || 'repo';
+  const sanitized = branchName
+    .trim()
+    .replace(/^refs\/(heads|remotes)\//, '')
+    .replace(/[^a-zA-Z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '') || 'worktree';
+  return path.join(parentDir, `${repoBase}-${sanitized}`);
+}
+
 export class GitOperations {
   constructor(private readonly cli: GitCli) {}
 
@@ -1564,6 +1576,64 @@ export class GitOperations {
       commitsOnlyInBase,
       files,
     };
+  }
+
+  /* ==================== Worktree Operations ==================== */
+
+  async createWorktree(
+    repoRoot: string,
+    options: {
+      targetPath: string;
+      branchName: string;
+      branchType: 'local' | 'remote';
+      createNewBranch?: string;
+    }
+  ): Promise<string> {
+    const resolvedTarget = path.isAbsolute(options.targetPath)
+      ? path.resolve(options.targetPath)
+      : path.resolve(repoRoot, options.targetPath);
+
+    if (options.createNewBranch?.trim()) {
+      await this.cli.exec(
+        ['worktree', 'add', '-b', options.createNewBranch.trim(), resolvedTarget, options.branchName],
+        { cwd: repoRoot }
+      );
+      return resolvedTarget;
+    }
+
+    if (options.branchType === 'remote') {
+      const localName = options.branchName.replace(/^[^/]+\//, '');
+      const localExists = await this.hasLocalBranch(repoRoot, localName);
+      if (!localExists && localName) {
+        await this.cli.exec(
+          ['worktree', 'add', '--track', '-b', localName, resolvedTarget, options.branchName],
+          { cwd: repoRoot }
+        );
+      } else {
+        await this.cli.exec(['worktree', 'add', '--detach', resolvedTarget, options.branchName], {
+          cwd: repoRoot,
+        });
+      }
+      return resolvedTarget;
+    }
+
+    await this.cli.exec(['worktree', 'add', resolvedTarget, options.branchName], {
+      cwd: repoRoot,
+    });
+    return resolvedTarget;
+  }
+
+  async removeWorktree(repoRoot: string, worktreePath: string, force = false): Promise<void> {
+    const args = ['worktree', 'remove'];
+    if (force) {
+      args.push('--force');
+    }
+    args.push(path.resolve(worktreePath));
+    await this.cli.exec(args, { cwd: repoRoot });
+  }
+
+  async pruneWorktrees(repoRoot: string): Promise<void> {
+    await this.cli.exec(['worktree', 'prune'], { cwd: repoRoot });
   }
 }
 

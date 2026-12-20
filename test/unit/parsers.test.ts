@@ -2,8 +2,11 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { formatFullDateTime, formatIdeaDate } from '../../src/git/dateFormat';
 import { parseBlamePorcelain } from '../../src/git/blame';
-import { parseLogOutput, parseRefDecorations } from '../../src/git/log';
-import { parseBranchesOutput, parseRemotesOutput, parseUpstreamTrack } from '../../src/git/refs';
+import { parseContainedBranchesOutput } from '../../src/git/details';
+import { buildLogArgs, parseLogOutput, parseRefDecorations } from '../../src/git/log';
+import { DEFAULT_LOG_FILTER } from '../../src/protocol/messages';
+import { suggestWorktreePath } from '../../src/git/operations';
+import { parseBranchesOutput, parseRemotesOutput, parseUpstreamTrack, parseWorktreesOutput } from '../../src/git/refs';
 import { buildRemoteLink, parseRemoteWebUrl } from '../../src/git/remoteUrl';
 import { parsePorcelainV2Status } from '../../src/git/status';
 
@@ -81,6 +84,41 @@ describe('git parsers (refs, log, status, blame, remoteUrl)', () => {
     assert.equal(parsed[0].body, '第一行详情\n第二行详情');
   });
 
+  it('appends "--" when filtering by branch names to prevent path/revision ambiguity', () => {
+    const args = buildLogArgs(
+      { ...DEFAULT_LOG_FILTER, branchPreset: 'custom', branches: ['test'] },
+      50
+    );
+    assert.equal(args[args.length - 2], 'test');
+    assert.equal(args[args.length - 1], '--');
+  });
+
+  it('parses containing local and remote branches accurately without misclassifying slash-named locals', () => {
+    const raw = [
+      'HEAD\x1f*',
+      'refs/heads/backup/main-rebase-20261202\x1f ',
+      'refs/heads/fix/web-base-image-mirror\x1f ',
+      'refs/heads/main\x1f*',
+      'refs/remotes/origin/HEAD\x1f ',
+      'refs/remotes/origin/fix/web-base-image-mirror\x1f ',
+      'refs/remotes/origin/main\x1f ',
+      'refs/remotes/upstream/main\x1f ',
+    ].join('\n');
+
+    const refs = parseContainedBranchesOutput(raw, new Set(['origin', 'upstream']));
+    assert.deepEqual(
+      refs.map((r) => ({ name: r.name, type: r.type, remote: r.remote, isCurrent: Boolean(r.isCurrent) })),
+      [
+        { name: 'main', type: 'local', remote: undefined, isCurrent: true },
+        { name: 'backup/main-rebase-20261202', type: 'local', remote: undefined, isCurrent: false },
+        { name: 'fix/web-base-image-mirror', type: 'local', remote: undefined, isCurrent: false },
+        { name: 'origin/main', type: 'remote', remote: 'origin', isCurrent: false },
+        { name: 'origin/fix/web-base-image-mirror', type: 'remote', remote: 'origin', isCurrent: false },
+        { name: 'upstream/main', type: 'remote', remote: 'upstream', isCurrent: false },
+      ]
+    );
+  });
+
   it('parses git status --porcelain=v2 -z', () => {
     const sample =
       '1 M. N... 100644 100644 100644 aaa bbb src/a.ts\0' +
@@ -140,6 +178,47 @@ describe('git parsers (refs, log, status, blame, remoteUrl)', () => {
     assert.equal(
       buildRemoteLink('git@gitee.com:user/proj.git', 'file', 'src/index.ts', 'main'),
       'https://gitee.com/user/proj/blob/main/src/index.ts'
+    );
+  });
+
+  it('parses git worktree list --porcelain accurately (main, linked, detached, locked, prunable)', () => {
+    const raw = [
+      'worktree /repo/main-app',
+      'HEAD 1111111111111111111111111111111111111111',
+      'branch refs/heads/main',
+      '',
+      'worktree /repo/main-app-wt1',
+      'HEAD 2222222222222222222222222222222222222222',
+      'branch refs/heads/worktree-agent-a3e60e7a',
+      'locked active agent',
+      '',
+      'worktree /repo/main-app-detached',
+      'HEAD 3333333333333333333333333333333333333333',
+      'detached',
+      'prunable gitdir file points to non-existent location',
+      '',
+    ].join('\n');
+
+    const wts = parseWorktreesOutput(raw, '/repo/main-app');
+    assert.equal(wts.length, 3);
+    assert.equal(wts[0].isMain, true);
+    assert.equal(wts[0].isCurrent, true);
+    assert.equal(wts[0].branch, 'main');
+
+    assert.equal(wts[1].isMain, false);
+    assert.equal(wts[1].isCurrent, false);
+    assert.equal(wts[1].branch, 'worktree-agent-a3e60e7a');
+    assert.equal(wts[1].locked, true);
+    assert.equal(wts[1].lockReason, 'active agent');
+
+    assert.equal(wts[2].isDetached, true);
+    assert.equal(wts[2].branch, undefined);
+    assert.equal(wts[2].prunable, true);
+    assert.equal(wts[2].prunableReason, 'gitdir file points to non-existent location');
+
+    assert.equal(
+      suggestWorktreePath('/Users/dev/myProject', 'fix/web-base-image-mirror'),
+      '/Users/dev/myProject-fix-web-base-image-mirror'
     );
   });
 });

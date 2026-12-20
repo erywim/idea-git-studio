@@ -1,9 +1,11 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import * as vscode from 'vscode';
 import { getGitErrorMessage, GitCli } from '../git/cli';
-import { GitOperations, type OperationCallbacks } from '../git/operations';
+import { GitOperations, suggestWorktreePath, type OperationCallbacks } from '../git/operations';
 import { RepoManager } from '../git/repoManager';
 import { buildRemoteLink } from '../git/remoteUrl';
-import type { BranchInfo, TagInfo } from '../protocol/messages';
+import type { BranchInfo, TagInfo, WorktreeInfo } from '../protocol/messages';
 import { WorkspaceStateService } from './workspaceState';
 
 export interface BranchPopupCallbacks {
@@ -18,6 +20,7 @@ interface BranchQuickPickItem extends vscode.QuickPickItem {
   action?: 'newBranch' | 'fetch' | 'pull' | 'push' | 'switchRepo';
   branch?: BranchInfo;
   tag?: TagInfo;
+  worktree?: WorktreeInfo;
 }
 
 export class BranchPopupService implements vscode.Disposable {
@@ -105,6 +108,19 @@ export class BranchPopupService implements vscode.Disposable {
       });
     }
 
+    const linkedWorktrees = snap.worktrees.filter((wt) => !wt.isCurrent && !wt.isBare);
+    if (linkedWorktrees.length > 0) {
+      items.push({ label: `工作树 Worktrees (${linkedWorktrees.length})`, kind: vscode.QuickPickItemKind.Separator });
+      for (const wt of linkedWorktrees) {
+        items.push({
+          label: `$(window) ${wt.branch || `游离 HEAD (${wt.headHash.slice(0, 7)})`}`,
+          description: wt.prunable ? `已失效 · ${wt.path}` : `新窗口打开 · ${path.basename(wt.path)}`,
+          detail: wt.path,
+          worktree: wt,
+        });
+      }
+    }
+
     const favs = snap.branches.filter((b) => b.isFavorite);
     if (favs.length > 0) {
       items.push({ label: '收藏分支', kind: vscode.QuickPickItemKind.Separator });
@@ -184,6 +200,11 @@ export class BranchPopupService implements vscode.Disposable {
       return;
     }
 
+    if (picked.worktree) {
+      await this.openWorktreeInNewWindow(activeRepo.rootPath, picked.worktree.path);
+      return;
+    }
+
     if (picked.branch) {
       await this.openBranchActionMenu(activeRepo.id, activeRepo.rootPath, snap.repo.headBranch, picked.branch);
       return;
@@ -220,12 +241,22 @@ export class BranchPopupService implements vscode.Disposable {
   ): Promise<void> {
     const actions: Array<vscode.QuickPickItem & { id: string }> = [];
 
+    if (branch.worktreePath) {
+      actions.push({
+        label: '$(window) 在新窗口中打开 Worktree',
+        description: branch.worktreePath,
+        id: 'openWorktree',
+      });
+    }
     if (branch.isCurrent) {
       actions.push({ label: '$(repo-pull) 更新 (拉取 / Rebase)...', id: 'update' });
       actions.push({ label: '$(repo-push) 推送 (Push)...', id: 'push' });
     }
     if (!branch.isCurrent) {
       actions.push({ label: '$(git-branch) 签出 (Checkout)', id: 'checkout' });
+      if (!branch.worktreePath) {
+        actions.push({ label: '$(new-folder) 创建 Worktree 并在新窗口打开...', id: 'createWorktree' });
+      }
       if (branch.type === 'local') {
         actions.push({ label: `$(arrow-down) 更新 '${branch.name}' (不切换分支)`, id: 'updateSelected' });
       }
@@ -261,6 +292,31 @@ export class BranchPopupService implements vscode.Disposable {
     const opCb = this.callbacks.buildOpCallbacks(repoRoot);
     try {
       switch (chosen.id) {
+        case 'openWorktree':
+          if (branch.worktreePath) {
+            await this.openWorktreeInNewWindow(repoRoot, branch.worktreePath);
+          }
+          break;
+        case 'createWorktree': {
+          const defaultDir = suggestWorktreePath(repoRoot, branch.name);
+          const targetPath = await vscode.window.showInputBox({
+            title: `创建 Worktree (${branch.name})`,
+            prompt: '输入新 Worktree 目录路径（创建完成后将在新 VS Code 窗口中打开）',
+            value: defaultDir,
+            ignoreFocusOut: true,
+            validateInput: (v) => (!v.trim() ? '目录路径不能为空' : undefined),
+          });
+          if (targetPath?.trim()) {
+            const createdPath = await this.ops.createWorktree(repoRoot, {
+              targetPath: targetPath.trim(),
+              branchName: branch.name,
+              branchType: branch.type,
+            });
+            await this.callbacks.onMutated();
+            await this.openWorktreeInNewWindow(repoRoot, createdPath);
+          }
+          break;
+        }
         case 'update':
           await vscode.commands.executeCommand('ideaGit.pull');
           break;
@@ -407,6 +463,30 @@ export class BranchPopupService implements vscode.Disposable {
     vscode.window.showInformationMessage(`已创建并签出分支 ${name.trim()}。`);
   }
 
+  private async openWorktreeInNewWindow(repoRoot: string, worktreePath: string): Promise<void> {
+    const resolved = path.resolve(worktreePath);
+    try {
+      const stat = await fs.stat(resolved);
+      if (!stat.isDirectory()) {
+        throw new Error('not a directory');
+      }
+    } catch {
+      const choice = await vscode.window.showWarningMessage(
+        `Worktree 目录不存在：${resolved}。是否清理已失效的 Worktree 记录？`,
+        '清理失效 Worktree'
+      );
+      if (choice === '清理失效 Worktree') {
+        await this.ops.pruneWorktrees(repoRoot);
+        await this.callbacks.onMutated();
+      }
+      return;
+    }
+
+    await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(resolved), {
+      forceNewWindow: true,
+    });
+  }
+
   dispose(): void {
     this.statusBarItem.dispose();
   }
@@ -422,7 +502,12 @@ function toBranchPickItem(b: BranchInfo, icon: string): BranchQuickPickItem {
   }
   return {
     label: `$(${icon}) ${b.name}`,
-    description: [b.isCurrent ? '当前' : '', sync.join(' '), b.upstream ? `→ ${b.upstream}` : '']
+    description: [
+      b.isCurrent ? '当前' : '',
+      b.worktreePath ? (b.worktreePrunable ? 'Worktree (已失效)' : 'Worktree') : '',
+      sync.join(' '),
+      b.upstream ? `→ ${b.upstream}` : '',
+    ]
       .filter(Boolean)
       .join(' · '),
     branch: b,

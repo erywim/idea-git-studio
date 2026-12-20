@@ -4,15 +4,18 @@ import * as vscode from 'vscode';
 import { getGitErrorMessage, GitCli, isMergeConflictError } from '../git/cli';
 import { loadCommitDetails, loadFileDiff, loadRefRangeFiles } from '../git/details';
 import { loadCommitLog, loadDistinctAuthors, loadFileHistory } from '../git/log';
-import { GitOperations, type OperationCallbacks } from '../git/operations';
+import { GitOperations, suggestWorktreePath, type OperationCallbacks } from '../git/operations';
+import { loadEnrichedWorktrees } from '../git/refs';
 import { buildRemoteLink } from '../git/remoteUrl';
 import { RepoManager } from '../git/repoManager';
 import {
   DEFAULT_LOG_FILTER,
+  type BranchInfo,
   type ExtToGitPanelMessage,
   type GitPanelToExtMessage,
   type LogFilter,
 } from '../protocol/messages';
+import { pruneStaleBranchFilter } from '../protocol/logFilter';
 import { BlameController } from '../services/blameController';
 import { promptUpdateStrategy } from '../services/pullPrompt';
 import { WorkspaceStateService } from '../services/workspaceState';
@@ -202,6 +205,7 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
       branches: snap.branches,
       tags: snap.tags,
       remotes: snap.remotes,
+      worktrees: snap.worktrees,
       repo: snap.repo,
     });
 
@@ -232,8 +236,18 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
       if (!snap) {
         return;
       }
+      const validRefNames = new Set([
+        ...snap.branches.map((b) => b.name),
+        ...snap.tags.map((t) => t.name),
+      ]);
+      const pruned = pruneStaleBranchFilter(filter, validRefNames);
+      const effectiveFilter = pruned.filter;
+      if (pruned.changed) {
+        this.currentFilter = effectiveFilter;
+      }
+
       const remoteNames = new Set(snap.remotes.map((r) => r.name));
-      const { rows, hasMore } = await loadCommitLog(this.cli, activeRepo.rootPath, filter, limit, {
+      const { rows, hasMore } = await loadCommitLog(this.cli, activeRepo.rootPath, effectiveFilter, limit, {
         headHash: snap.repo.headHash,
         remoteNames,
         locale: this.stateService.getLocale(),
@@ -513,6 +527,40 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
             return;
           }
           await this.handleBranchAction(repo.id, repo.rootPath, msg);
+          break;
+        }
+        case 'openWorktree': {
+          await this.openWorktreeInNewWindow(msg.path);
+          break;
+        }
+        case 'loadWorktrees': {
+          if (!repo) {
+            return;
+          }
+          await this.pushEnrichedWorktrees(repo.rootPath);
+          break;
+        }
+        case 'worktreeAction': {
+          if (!repo) {
+            return;
+          }
+          if (msg.action === 'openNewWindow' && msg.worktree) {
+            await this.openWorktreeInNewWindow(msg.worktree.path);
+          } else if (msg.action === 'prune') {
+            await this.ops.pruneWorktrees(repo.rootPath);
+            await this.hooks.onMutated();
+            await this.pushEnrichedWorktrees(repo.rootPath);
+            this.post({ type: 'toast', level: 'info', message: '已清理失效的工作树记录。' });
+          } else if (msg.action === 'remove' && msg.worktree) {
+            await this.promptRemoveWorktree(
+              repo.rootPath,
+              msg.worktree.path,
+              msg.worktree.branch || path.basename(msg.worktree.path),
+              msg.worktree.prunable
+            );
+          } else if (msg.action === 'create') {
+            await this.promptCreateWorktree(repo.id, repo.rootPath);
+          }
           break;
         }
         case 'createTag': {
@@ -1016,6 +1064,204 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
           title: `与 ${branch.name} 的工作树差异`,
         });
         break;
+      }
+      case 'openWorktree': {
+        if (!branch.worktreePath) {
+          this.post({ type: 'toast', level: 'warning', message: `分支 ${branch.name} 当前未关联其他 Worktree。` });
+          return;
+        }
+        await this.openWorktreeInNewWindow(branch.worktreePath);
+        break;
+      }
+      case 'createWorktree': {
+        await this.promptCreateWorktree(repoId, repoRoot, branch);
+        break;
+      }
+      case 'removeWorktree': {
+        if (!branch.worktreePath) {
+          return;
+        }
+        await this.promptRemoveWorktree(
+          repoRoot,
+          branch.worktreePath,
+          branch.name,
+          branch.worktreePrunable
+        );
+        break;
+      }
+    }
+  }
+
+  private async pushEnrichedWorktrees(repoRoot: string): Promise<void> {
+    const worktrees = await loadEnrichedWorktrees(this.cli, repoRoot, this.stateService.getLocale());
+    this.post({ type: 'worktreesLoaded', worktrees });
+  }
+
+  private async openWorktreeInNewWindow(worktreePath: string): Promise<void> {
+    const resolved = path.resolve(worktreePath);
+    try {
+      const stat = await fs.stat(resolved);
+      if (!stat.isDirectory()) {
+        throw new Error('not a directory');
+      }
+    } catch {
+      const choice = await vscode.window.showWarningMessage(
+        `Worktree 目录不存在：${resolved}。是否清理已失效的 Worktree 记录 (git worktree prune)？`,
+        '清理失效 Worktree'
+      );
+      if (choice === '清理失效 Worktree') {
+        const repo = this.repoManager.getActiveRepo();
+        if (repo) {
+          await this.ops.pruneWorktrees(repo.rootPath);
+          await this.hooks.onMutated();
+          await this.pushEnrichedWorktrees(repo.rootPath);
+          this.post({ type: 'toast', level: 'info', message: '已清理失效的工作树记录。' });
+        }
+      }
+      return;
+    }
+
+    await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(resolved), {
+      forceNewWindow: true,
+    });
+  }
+
+  private async promptCreateWorktree(
+    repoId: string,
+    repoRoot: string,
+    preselectedBranch?: BranchInfo
+  ): Promise<void> {
+    let branchName = preselectedBranch?.name ?? '';
+    let branchType: 'local' | 'remote' = preselectedBranch?.type ?? 'local';
+    let createNewBranch: string | undefined;
+
+    if (!preselectedBranch) {
+      const snap = await this.repoManager.loadSnapshot(
+        repoId,
+        this.stateService.getFavorites(repoId),
+        this.stateService.getRecentBranches(repoId)
+      );
+      if (!snap) {
+        return;
+      }
+
+      const items: Array<vscode.QuickPickItem & { mode: 'new' | 'branch'; branch?: BranchInfo }> = [
+        {
+          label: '$(add) 基于当前 HEAD 新建分支并创建 Worktree...',
+          description: snap.repo.headBranch,
+          mode: 'new',
+        },
+        ...snap.branches
+          .filter((b) => !(b.type === 'local' && (b.isCurrent || b.worktreePath)))
+          .map((b) => ({
+            label: `${b.type === 'remote' ? '$(cloud)' : '$(git-branch)'} ${b.name}`,
+            description: b.type === 'remote' ? '远程分支' : '本地分支',
+            mode: 'branch' as const,
+            branch: b,
+          })),
+      ];
+
+      const picked = await vscode.window.showQuickPick(items, {
+        title: '新建 Worktree — 选择目标分支',
+        placeHolder: '选择已有分支，或新建分支创建工作树...',
+      });
+      if (!picked) {
+        return;
+      }
+
+      if (picked.mode === 'new') {
+        const newName = await vscode.window.showInputBox({
+          title: '新建 Worktree — 新分支名称',
+          prompt: `将基于 ${snap.repo.headBranch} 创建新分支`,
+          ignoreFocusOut: true,
+          validateInput: (v) => (!v.trim() ? '分支名不能为空' : undefined),
+        });
+        if (!newName?.trim()) {
+          return;
+        }
+        createNewBranch = newName.trim();
+        branchName = snap.repo.headBranch || 'HEAD';
+        branchType = 'local';
+      } else if (picked.branch) {
+        branchName = picked.branch.name;
+        branchType = picked.branch.type;
+      }
+    }
+
+    const defaultDir = suggestWorktreePath(repoRoot, createNewBranch || branchName);
+    const targetPath = await vscode.window.showInputBox({
+      title: `创建 Worktree (${createNewBranch || branchName})`,
+      prompt: '输入新 Worktree 目录路径（创建完成后将在新 VS Code 窗口中打开）',
+      value: defaultDir,
+      ignoreFocusOut: true,
+      validateInput: (v) => (!v.trim() ? '目录路径不能为空' : undefined),
+    });
+    if (!targetPath?.trim()) {
+      return;
+    }
+
+    const createdPath = await vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Notification,
+        title: `正在创建 Worktree (${createNewBranch || branchName})...`,
+      },
+      () =>
+        this.ops.createWorktree(repoRoot, {
+          targetPath: targetPath.trim(),
+          branchName,
+          branchType,
+          createNewBranch,
+        })
+    );
+
+    await this.hooks.onMutated();
+    await this.pushEnrichedWorktrees(repoRoot);
+    this.post({ type: 'toast', level: 'info', message: `已创建 Worktree：${createdPath}` });
+    await this.openWorktreeInNewWindow(createdPath);
+  }
+
+  private async promptRemoveWorktree(
+    repoRoot: string,
+    worktreePath: string,
+    label: string,
+    prunable?: boolean
+  ): Promise<void> {
+    if (prunable) {
+      await this.ops.pruneWorktrees(repoRoot);
+      await this.hooks.onMutated();
+      await this.pushEnrichedWorktrees(repoRoot);
+      this.post({ type: 'toast', level: 'info', message: `已清理失效工作树 ${label}。` });
+      return;
+    }
+
+    const confirm = await vscode.window.showWarningMessage(
+      `确认移除工作树 "${label}" (${worktreePath}) 吗？\n\n若工作树中存在未提交更改，Git 将拒绝移除以防止代码丢失。`,
+      { modal: true },
+      '移除工作树'
+    );
+    if (confirm !== '移除工作树') {
+      return;
+    }
+
+    try {
+      await this.ops.removeWorktree(repoRoot, worktreePath, false);
+      await this.hooks.onMutated();
+      await this.pushEnrichedWorktrees(repoRoot);
+      this.post({ type: 'toast', level: 'info', message: `已移除工作树 ${label}。` });
+    } catch (err) {
+      const msg = getGitErrorMessage(err);
+      const choice = await vscode.window.showWarningMessage(
+        `无法安全移除工作树 "${label}"：${msg}`,
+        '在新窗口打开检查',
+        '强制移除 (丢弃未提交更改)'
+      );
+      if (choice === '在新窗口打开检查') {
+        await this.openWorktreeInNewWindow(worktreePath);
+      } else if (choice === '强制移除 (丢弃未提交更改)') {
+        await this.ops.removeWorktree(repoRoot, worktreePath, true);
+        await this.hooks.onMutated();
+        await this.pushEnrichedWorktrees(repoRoot);
+        this.post({ type: 'toast', level: 'info', message: `已强制移除工作树 ${label}。` });
       }
     }
   }

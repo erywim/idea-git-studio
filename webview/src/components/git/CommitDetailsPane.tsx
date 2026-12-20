@@ -1,5 +1,6 @@
-import React, { useRef, useState } from 'react';
-import type { ChangedFile, CommitDetails, UiPreferences } from '@protocol/messages';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import type { ChangedFile, CommitDetails, ContainedBranchInfo, UiPreferences } from '@protocol/messages';
+import { selectVisibleContainedBranches } from '@protocol/logFilter';
 import type { ContextMenuEntry } from '../common/ContextMenu';
 import { FileTree } from '../common/FileTree';
 import { Popover } from '../common/Popover';
@@ -64,9 +65,40 @@ export const CommitDetailsPane: React.FC<CommitDetailsPaneProps> = ({
   const [expandSig, setExpandSig] = useState(0);
   const [collapseSig, setCollapseSig] = useState(0);
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const [branchesExpanded, setBranchesExpanded] = useState(false);
+  const [tagsExpanded, setTagsExpanded] = useState(false);
   const viewBtnRef = useRef<HTMLButtonElement>(null);
 
   const primaryHash = details?.commit.hash ?? '';
+
+  useEffect(() => {
+    setBranchesExpanded(false);
+    setTagsExpanded(false);
+  }, [primaryHash]);
+
+  const branchRefs = useMemo<ContainedBranchInfo[]>(() => {
+    if (!details) {
+      return [];
+    }
+    if (details.containedInBranchRefs && details.containedInBranchRefs.length > 0) {
+      return details.containedInBranchRefs;
+    }
+    return details.containedInBranches.map((name) => ({
+      name,
+      fullName: `refs/heads/${name}`,
+      type: 'local',
+    }));
+  }, [details]);
+
+  const { visible: visibleBranches, hiddenCount: hiddenBranchCount } = useMemo(
+    () => selectVisibleContainedBranches(branchRefs, branchesExpanded, 12),
+    [branchRefs, branchesExpanded]
+  );
+  const localBranchCount = useMemo(
+    () => branchRefs.filter((b) => b.type === 'local').length,
+    [branchRefs]
+  );
+  const remoteBranchCount = branchRefs.length - localBranchCount;
 
   const openFileMenu = (e: React.MouseEvent, file: ChangedFile, index: number) => {
     onOpenContextMenu(e.clientX, e.clientY, [
@@ -303,21 +335,58 @@ export const CommitDetailsPane: React.FC<CommitDetailsPaneProps> = ({
           </>
         )}
 
-        {details.containedInBranches.length > 0 && (
+        {branchRefs.length > 0 && (
           <>
             <span>包含于</span>
             <div className="ig-meta-branches">
-              {details.containedInBranches.slice(0, 12).map((br) => (
-                <span key={br} className="ig-ref-chip" title={br}>
-                  <IconRefTag
-                    size={10}
-                    color={br.includes('/') ? 'var(--ig-ref-remote)' : 'var(--ig-ref-local)'}
-                  />
-                  <span>{br}</span>
-                </span>
-              ))}
-              {details.containedInBranches.length > 12 && (
-                <span className="ig-ref-chip">+{details.containedInBranches.length - 12}</span>
+              {visibleBranches.map((br) => {
+                const iconColor = br.isCurrent
+                  ? 'var(--ig-ref-head)'
+                  : br.type === 'remote'
+                    ? 'var(--ig-ref-remote)'
+                    : 'var(--ig-ref-local)';
+                const tip =
+                  br.type === 'remote'
+                    ? `远程分支${br.remote ? ` (${br.remote})` : ''}: ${br.name}`
+                    : br.isCurrent
+                      ? `本地分支 (当前): ${br.name}`
+                      : `本地分支: ${br.name}`;
+                return (
+                  <span
+                    key={br.fullName}
+                    className={`ig-ref-chip${br.isCurrent ? ' head' : ''}`}
+                    title={tip}
+                  >
+                    <IconRefTag size={10} color={iconColor} />
+                    <span className="ig-ref-chip-text">{br.name}</span>
+                  </span>
+                );
+              })}
+              {hiddenBranchCount > 0 && (
+                <button
+                  key="expand-branches"
+                  type="button"
+                  className="ig-ref-chip ig-ref-chip-toggle"
+                  data-tooltip={
+                    localBranchCount > 0 && remoteBranchCount > 0
+                      ? `展开全部 ${branchRefs.length} 个分支（本地 ${localBranchCount} · 远程 ${remoteBranchCount}）`
+                      : `展开全部 ${branchRefs.length} 个分支`
+                  }
+                  onClick={() => setBranchesExpanded(true)}
+                >
+                  +{hiddenBranchCount}
+                </button>
+              )}
+              {branchesExpanded && branchRefs.length > 12 && (
+                <button
+                  key="collapse-branches"
+                  type="button"
+                  className="ig-ref-chip ig-ref-chip-toggle"
+                  data-tooltip="收起分支列表"
+                  onClick={() => setBranchesExpanded(false)}
+                >
+                  收起
+                </button>
               )}
             </div>
           </>
@@ -327,12 +396,34 @@ export const CommitDetailsPane: React.FC<CommitDetailsPaneProps> = ({
           <>
             <span>标签</span>
             <div className="ig-meta-branches">
-              {details.containedInTags.map((tag) => (
-                <span key={tag} className="ig-ref-chip">
+              {(tagsExpanded ? details.containedInTags : details.containedInTags.slice(0, 12)).map((tag) => (
+                <span key={tag} className="ig-ref-chip" title={`标签: ${tag}`}>
                   <IconRefTag size={10} color="var(--ig-ref-tag)" />
-                  <span>{tag}</span>
+                  <span className="ig-ref-chip-text">{tag}</span>
                 </span>
               ))}
+              {!tagsExpanded && details.containedInTags.length > 12 && (
+                <button
+                  key="expand-tags"
+                  type="button"
+                  className="ig-ref-chip ig-ref-chip-toggle"
+                  data-tooltip={`展开全部 ${details.containedInTags.length} 个标签`}
+                  onClick={() => setTagsExpanded(true)}
+                >
+                  +{details.containedInTags.length - 12}
+                </button>
+              )}
+              {tagsExpanded && details.containedInTags.length > 12 && (
+                <button
+                  key="collapse-tags"
+                  type="button"
+                  className="ig-ref-chip ig-ref-chip-toggle"
+                  data-tooltip="收起标签列表"
+                  onClick={() => setTagsExpanded(false)}
+                >
+                  收起
+                </button>
+              )}
             </div>
           </>
         )}

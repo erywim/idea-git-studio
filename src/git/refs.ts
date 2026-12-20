@@ -1,13 +1,16 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import type { Locale } from '../i18n';
 import type {
   BranchInfo,
   RemoteInfo,
   RepoInfo,
   RepoOperationState,
   TagInfo,
+  WorktreeInfo,
 } from '../protocol/messages';
 import { GitCli } from './cli';
+import { formatIdeaDate } from './dateFormat';
 import { parseUnmergedLsFilesOutput } from './operations';
 
 const FIELD_SEP = '\x1f';
@@ -17,6 +20,7 @@ export interface RefsSnapshot {
   branches: BranchInfo[];
   tags: TagInfo[];
   remotes: RemoteInfo[];
+  worktrees: WorktreeInfo[];
 }
 
 export interface StoredBranchPref {
@@ -126,6 +130,97 @@ export function parseRemotesOutput(stdout: string): RemoteInfo[] {
   return [...map.values()];
 }
 
+export function parseWorktreesOutput(
+  stdout: string,
+  currentRepoRoot: string
+): WorktreeInfo[] {
+  const worktrees: WorktreeInfo[] = [];
+  const normalizedCurrent = path.resolve(currentRepoRoot);
+  const blocks = stdout.split(/\r?\n\r?\n/);
+
+  for (const block of blocks) {
+    const lines = block
+      .split(/\r?\n/)
+      .map((l) => l.replace(/\r$/, ''))
+      .filter((l) => l.length > 0);
+    if (lines.length === 0) {
+      continue;
+    }
+
+    let wtPath = '';
+    let headHash = '';
+    let branch: string | undefined;
+    let isDetached = false;
+    let isBare = false;
+    let locked = false;
+    let lockReason: string | undefined;
+    let prunable = false;
+    let prunableReason: string | undefined;
+
+    for (const line of lines) {
+      if (line.startsWith('worktree ')) {
+        wtPath = line.slice('worktree '.length);
+      } else if (line.startsWith('HEAD ')) {
+        headHash = line.slice('HEAD '.length).trim();
+      } else if (line.startsWith('branch ')) {
+        const ref = line.slice('branch '.length).trim();
+        branch = ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : ref;
+      } else if (line === 'detached') {
+        isDetached = true;
+      } else if (line === 'bare') {
+        isBare = true;
+      } else if (line === 'locked' || line.startsWith('locked ')) {
+        locked = true;
+        const r = line.slice('locked'.length).trim();
+        if (r) {
+          lockReason = r;
+        }
+      } else if (line === 'prunable' || line.startsWith('prunable ')) {
+        prunable = true;
+        const r = line.slice('prunable'.length).trim();
+        if (r) {
+          prunableReason = r;
+        }
+      }
+    }
+
+    if (!wtPath) {
+      continue;
+    }
+
+    const resolvedWt = path.resolve(wtPath);
+    const isMain = worktrees.length === 0;
+    const isCurrent =
+      process.platform === 'win32'
+        ? resolvedWt.toLowerCase() === normalizedCurrent.toLowerCase()
+        : resolvedWt === normalizedCurrent;
+
+    worktrees.push({
+      path: resolvedWt,
+      headHash,
+      branch,
+      isDetached: isDetached || (!branch && !isBare),
+      isMain,
+      isCurrent,
+      isBare: isBare || undefined,
+      locked: locked || undefined,
+      lockReason,
+      prunable: prunable || undefined,
+      prunableReason,
+    });
+  }
+
+  return worktrees;
+}
+
+async function safeRealpath(p: string): Promise<string> {
+  try {
+    return await fs.realpath(p);
+  } catch {
+    return path.resolve(p);
+  }
+}
+
 async function exists(p: string): Promise<boolean> {
   try {
     await fs.access(p);
@@ -232,7 +327,7 @@ export async function loadRefsSnapshot(
     '%(creatordate:unix)',
   ].join(FIELD_SEP);
 
-  const [branchRes, tagRes, remoteRes, headHashRes, headBranchRes, gitDirRes, userNameRes, userEmailRes] =
+  const [branchRes, tagRes, remoteRes, worktreeRes, headHashRes, headBranchRes, gitDirRes, userNameRes, userEmailRes] =
     await Promise.all([
       cli.exec(['for-each-ref', `--format=${fmtBranch}`, 'refs/heads', 'refs/remotes'], {
         cwd: repoRoot,
@@ -245,6 +340,7 @@ export async function loadRefsSnapshot(
         allowNonZero: true,
       }),
       cli.exec(['remote', '-v'], { cwd: repoRoot, silent: true, allowNonZero: true }),
+      cli.exec(['worktree', 'list', '--porcelain'], { cwd: repoRoot, silent: true, allowNonZero: true }),
       cli.exec(['rev-parse', '--verify', 'HEAD'], { cwd: repoRoot, silent: true, allowNonZero: true }),
       cli.exec(['symbolic-ref', '--short', 'HEAD'], { cwd: repoRoot, silent: true, allowNonZero: true }),
       cli.exec(['rev-parse', '--git-dir'], { cwd: repoRoot, silent: true, allowNonZero: true }),
@@ -255,6 +351,46 @@ export async function loadRefsSnapshot(
   const branches = parseBranchesOutput(branchRes.stdout, favorites, recent);
   const tags = parseTagsOutput(tagRes.stdout);
   const remotes = parseRemotesOutput(remoteRes.stdout);
+  const realRepoRoot = await safeRealpath(repoRoot);
+  const worktrees = parseWorktreesOutput(worktreeRes.stdout, realRepoRoot);
+
+  // Reconcile symlinked paths (e.g. /var vs /private/var on macOS) and missing directories
+  await Promise.all(
+    worktrees.map(async (wt) => {
+      const wtExists = await exists(wt.path);
+      if (!wtExists) {
+        wt.prunable = true;
+      } else {
+        const realWt = await safeRealpath(wt.path);
+        const same =
+          process.platform === 'win32'
+            ? realWt.toLowerCase() === realRepoRoot.toLowerCase()
+            : realWt === realRepoRoot;
+        if (same) {
+          wt.isCurrent = true;
+        }
+      }
+    })
+  );
+
+  // Annotate local branches that are checked out in another worktree
+  const worktreeByBranch = new Map<string, WorktreeInfo>();
+  for (const wt of worktrees) {
+    if (wt.branch && !wt.isCurrent && !wt.isBare) {
+      worktreeByBranch.set(wt.branch, wt);
+    }
+  }
+  for (const b of branches) {
+    if (b.type === 'local') {
+      const wt = worktreeByBranch.get(b.name);
+      if (wt) {
+        b.worktreePath = wt.path;
+        if (wt.prunable) {
+          b.worktreePrunable = true;
+        }
+      }
+    }
+  }
 
   const headHash = headHashRes.exitCode === 0 ? headHashRes.stdout.trim() : '';
   const isDetached = headBranchRes.exitCode !== 0 && Boolean(headHash);
@@ -298,5 +434,83 @@ export async function loadRefsSnapshot(
     currentUserEmail: userEmailRes.stdout.trim() || undefined,
   };
 
-  return { repo, branches, tags, remotes };
+  return { repo, branches, tags, remotes, worktrees };
+}
+
+export async function loadEnrichedWorktrees(
+  cli: GitCli,
+  repoRoot: string,
+  locale: Locale
+): Promise<WorktreeInfo[]> {
+  const res = await cli.exec(['worktree', 'list', '--porcelain'], {
+    cwd: repoRoot,
+    silent: true,
+    allowNonZero: true,
+  });
+  if (res.exitCode !== 0) {
+    return [];
+  }
+
+  const realRepoRoot = await safeRealpath(repoRoot);
+  const worktrees = parseWorktreesOutput(res.stdout, realRepoRoot);
+  const now = new Date();
+
+  await Promise.all(
+    worktrees.map(async (wt) => {
+      const wtExists = await exists(wt.path);
+      if (!wtExists) {
+        wt.prunable = true;
+        return;
+      }
+      const realWt = await safeRealpath(wt.path);
+      const same =
+        process.platform === 'win32'
+          ? realWt.toLowerCase() === realRepoRoot.toLowerCase()
+          : realWt === realRepoRoot;
+      if (same) {
+        wt.isCurrent = true;
+      }
+      if (wt.isBare) {
+        return;
+      }
+
+      const [logRes, statusRes] = await Promise.all([
+        cli.exec(['log', '-n', '1', `--format=%s${FIELD_SEP}%at`], {
+          cwd: wt.path,
+          silent: true,
+          allowNonZero: true,
+        }),
+        cli.exec(['status', '--porcelain=v1', '-z'], {
+          cwd: wt.path,
+          silent: true,
+          allowNonZero: true,
+        }),
+      ]);
+
+      if (logRes.exitCode === 0 && logRes.stdout.trim()) {
+        const [subject, tsRaw] = logRes.stdout.trim().split(FIELD_SEP);
+        wt.headSubject = subject || undefined;
+        const ts = Number(tsRaw);
+        if (Number.isFinite(ts) && ts > 0) {
+          wt.headDateFormatted = formatIdeaDate(ts, locale, now);
+        }
+      }
+
+      if (statusRes.exitCode === 0) {
+        // Count changed entries in porcelain -z output (renames consume an extra NUL token)
+        const tokens = statusRes.stdout.split('\0').filter(Boolean);
+        let count = 0;
+        for (let i = 0; i < tokens.length; i++) {
+          const entry = tokens[i];
+          count++;
+          if (entry.length >= 2 && (entry[0] === 'R' || entry[0] === 'C' || entry[1] === 'R' || entry[1] === 'C')) {
+            i++;
+          }
+        }
+        wt.changedFilesCount = count;
+      }
+    })
+  );
+
+  return worktrees;
 }

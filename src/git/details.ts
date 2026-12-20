@@ -3,6 +3,7 @@ import path from 'node:path';
 import type {
   ChangedFile,
   CommitDetails,
+  ContainedBranchInfo,
   DiffFilePayload,
   DiffSource,
   DiffWhitespaceMode,
@@ -33,6 +34,102 @@ function mapStatusChar(ch: string): FileStatusCode {
     default:
       return 'M';
   }
+}
+
+const CONTAINED_BRANCH_SEP = '\x1f';
+
+export function parseContainedBranchesOutput(
+  stdout: string,
+  remoteNames: ReadonlySet<string> = new Set(['origin'])
+): ContainedBranchInfo[] {
+  const locals: ContainedBranchInfo[] = [];
+  const remotes: ContainedBranchInfo[] = [];
+  const seen = new Set<string>();
+  const sortedRemoteNames = [...remoteNames].sort((a, b) => b.length - a.length);
+
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    if (!rawLine.trim()) {
+      continue;
+    }
+    const [refNameRaw, headMarkerRaw = ''] = rawLine.split(CONTAINED_BRANCH_SEP);
+    const refName = refNameRaw.trim();
+    if (!refName || refName.endsWith('/HEAD') || seen.has(refName)) {
+      continue;
+    }
+
+    if (refName.startsWith('refs/heads/')) {
+      const name = refName.slice('refs/heads/'.length);
+      if (!name) {
+        continue;
+      }
+      seen.add(refName);
+      locals.push({
+        name,
+        fullName: refName,
+        type: 'local',
+        isCurrent: headMarkerRaw.trim() === '*',
+      });
+    } else if (refName.startsWith('refs/remotes/')) {
+      const name = refName.slice('refs/remotes/'.length);
+      if (!name || name.endsWith('/HEAD')) {
+        continue;
+      }
+      seen.add(refName);
+      const matchedRemote = sortedRemoteNames.find((r) => name.startsWith(`${r}/`));
+      const remote = matchedRemote ?? (name.includes('/') ? name.slice(0, name.indexOf('/')) : undefined);
+      remotes.push({
+        name,
+        fullName: refName,
+        type: 'remote',
+        remote,
+      });
+    }
+  }
+
+  const primaryRank = (branchShort: string): number => {
+    if (branchShort === 'main') {
+      return 0;
+    }
+    if (branchShort === 'master') {
+      return 1;
+    }
+    return 2;
+  };
+
+  locals.sort((a, b) => {
+    if (Boolean(a.isCurrent) !== Boolean(b.isCurrent)) {
+      return a.isCurrent ? -1 : 1;
+    }
+    const ra = primaryRank(a.name);
+    const rb = primaryRank(b.name);
+    if (ra !== rb) {
+      return ra - rb;
+    }
+    return a.name.localeCompare(b.name);
+  });
+
+  const currentLocalName = locals.find((b) => b.isCurrent)?.name;
+  const remoteRank = (b: ContainedBranchInfo): number => {
+    const short = b.remote && b.name.startsWith(`${b.remote}/`)
+      ? b.name.slice(b.remote.length + 1)
+      : b.name;
+    const originBonus = b.remote === 'origin' ? 0 : 10;
+    if (currentLocalName && short === currentLocalName) {
+      return originBonus;
+    }
+    return originBonus + 1 + primaryRank(short);
+  };
+
+  remotes.sort((a, b) => {
+    const ra = remoteRank(a);
+    const rb = remoteRank(b);
+    if (ra !== rb) {
+      return ra - rb;
+    }
+    return a.name.localeCompare(b.name);
+  });
+
+  return [...locals, ...remotes];
 }
 
 export function parseNameStatusAndNumstat(
@@ -170,7 +267,7 @@ export async function loadCommitDetails(
   }
 
   const [branchesRes, tagsRes] = await Promise.all([
-    cli.exec(['branch', '-a', '--contains', primaryHash, '--format=%(refname:short)'], {
+    cli.exec(['branch', '-a', '--contains', primaryHash, `--format=%(refname)${CONTAINED_BRANCH_SEP}%(HEAD)`], {
       cwd: repoRoot,
       silent: true,
       allowNonZero: true,
@@ -182,10 +279,8 @@ export async function loadCommitDetails(
     }),
   ]);
 
-  const containedInBranches = branchesRes.stdout
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l && !l.endsWith('/HEAD') && !l.startsWith('('));
+  const containedInBranchRefs = parseContainedBranchesOutput(branchesRes.stdout, remoteNames);
+  const containedInBranches = containedInBranchRefs.map((b) => b.name);
 
   const containedInTags = tagsRes.stdout
     .split(/\r?\n/)
@@ -205,6 +300,7 @@ export async function loadCommitDetails(
     committerDateFull: formatFullDateTime(commit.committerDate),
     files,
     containedInBranches,
+    containedInBranchRefs,
     containedInTags,
     totalAdditions,
     totalDeletions,

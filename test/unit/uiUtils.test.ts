@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { BranchInfo } from '../../src/protocol/messages';
+import { DEFAULT_LOG_FILTER, type BranchInfo, type ContainedBranchInfo } from '../../src/protocol/messages';
+import {
+  applyBranchFilter,
+  clearFilterDimension,
+  didBranchFilterChange,
+  isBranchFilterActive,
+  pruneStaleBranchFilter,
+  resolveSelectedBranchForFilter,
+  selectVisibleContainedBranches,
+} from '../../src/protocol/logFilter';
 import {
   computeEditorLineHeight,
   extractTokenPalette,
@@ -303,5 +312,118 @@ describe('mergeState (IDEA per-side resolution, re-appear on delete, 3-pane spli
     assert.equal(findNextConflictChunkId(chunks, 'c3', 1), 'c2');
     // Reverse jumps cleanly
     assert.equal(findNextConflictChunkId(chunks, 'c2', -1), 'c3');
+  });
+});
+
+describe('logFilter helpers (auto-filter, clear chip, stale branch pruning)', () => {
+  const mkBranch = (name: string, type: 'local' | 'remote' = 'local'): BranchInfo => ({
+    name,
+    fullName: type === 'local' ? `refs/heads/${name}` : `refs/remotes/${name}`,
+    type,
+    isCurrent: false,
+    isFavorite: false,
+    isRecent: false,
+    ahead: 0,
+    behind: 0,
+    hash: 'abc1234',
+  });
+
+  it('auto-filters on branch click and avoids redundant reload on repeat click', () => {
+    const first = applyBranchFilter(DEFAULT_LOG_FILTER, 'fix/web-base-image-mirror');
+    assert.equal(first.changed, true);
+    assert.equal(first.filter.branchPreset, 'custom');
+    assert.deepEqual(first.filter.branches, ['fix/web-base-image-mirror']);
+    assert.equal(isBranchFilterActive(first.filter), true);
+
+    const repeat = applyBranchFilter(first.filter, 'fix/web-base-image-mirror');
+    assert.equal(repeat.changed, false);
+
+    const head = applyBranchFilter(first.filter, 'HEAD');
+    assert.equal(head.changed, true);
+    assert.equal(head.filter.branchPreset, 'head');
+    assert.deepEqual(head.filter.branches, []);
+    assert.equal(applyBranchFilter(head.filter, 'HEAD').changed, false);
+  });
+
+  it('clears each filter dimension independently via clearFilterDimension', () => {
+    const active = {
+      ...DEFAULT_LOG_FILTER,
+      branchPreset: 'custom' as const,
+      branches: ['codex/fix-signed-tool-id-fallback'],
+      users: ['yuhang'],
+      datePreset: 'custom' as const,
+      dateAfter: '2026-12-01',
+      dateBefore: '2026-12-20',
+      paths: ['src/git'],
+    };
+
+    const clearedBranch = clearFilterDimension(active, 'branch');
+    assert.equal(clearedBranch.branchPreset, 'all');
+    assert.deepEqual(clearedBranch.branches, []);
+    assert.deepEqual(clearedBranch.users, ['yuhang']);
+    assert.equal(isBranchFilterActive(clearedBranch), false);
+    assert.equal(didBranchFilterChange(active, clearedBranch), true);
+
+    const clearedUser = clearFilterDimension(active, 'user');
+    assert.deepEqual(clearedUser.users, []);
+    assert.equal(didBranchFilterChange(active, clearedUser), false);
+
+    const clearedDate = clearFilterDimension(active, 'date');
+    assert.equal(clearedDate.datePreset, 'all');
+    assert.equal(clearedDate.dateAfter, undefined);
+    assert.equal(clearedDate.dateBefore, undefined);
+
+    const clearedPath = clearFilterDimension(active, 'path');
+    assert.deepEqual(clearedPath.paths, []);
+  });
+
+  it('syncs selected branch with single-branch filter and prunes deleted branches', () => {
+    const branches = [mkBranch('main'), mkBranch('fix/web-base-image-mirror'), mkBranch('origin/main', 'remote')];
+    const filtered = applyBranchFilter(DEFAULT_LOG_FILTER, 'fix/web-base-image-mirror').filter;
+
+    assert.equal(resolveSelectedBranchForFilter(filtered, branches)?.name, 'fix/web-base-image-mirror');
+    assert.equal(resolveSelectedBranchForFilter(DEFAULT_LOG_FILTER, branches), null);
+    assert.equal(
+      resolveSelectedBranchForFilter({ ...DEFAULT_LOG_FILTER, branchPreset: 'head' }, branches),
+      null
+    );
+
+    const pruned = pruneStaleBranchFilter(filtered, new Set(['main', 'origin/main']));
+    assert.equal(pruned.changed, true);
+    assert.equal(pruned.filter.branchPreset, 'all');
+    assert.deepEqual(pruned.filter.branches, []);
+  });
+
+  it('balances local and remote branches in collapsed preview and expands all on toggle', () => {
+    const locals: ContainedBranchInfo[] = Array.from({ length: 21 }, (_, i) => ({
+      name: i === 0 ? 'main' : `fix/local-${i}`,
+      fullName: `refs/heads/${i === 0 ? 'main' : `fix/local-${i}`}`,
+      type: 'local',
+      isCurrent: i === 0,
+    }));
+    const remotes: ContainedBranchInfo[] = Array.from({ length: 9 }, (_, i) => ({
+      name: i === 0 ? 'origin/main' : `origin/fix/remote-${i}`,
+      fullName: `refs/remotes/${i === 0 ? 'origin/main' : `origin/fix/remote-${i}`}`,
+      type: 'remote',
+      remote: 'origin',
+    }));
+    const all = [...locals, ...remotes];
+
+    const collapsed = selectVisibleContainedBranches(all, false, 12);
+    assert.equal(collapsed.visible.length, 12);
+    assert.equal(collapsed.hiddenCount, 18);
+    assert.equal(collapsed.visible.filter((b) => b.type === 'local').length, 8);
+    assert.equal(collapsed.visible.filter((b) => b.type === 'remote').length, 4);
+    assert.equal(collapsed.visible[0].name, 'main');
+    assert.equal(collapsed.visible[8].name, 'origin/main');
+
+    const expanded = selectVisibleContainedBranches(all, true, 12);
+    assert.equal(expanded.visible.length, 30);
+    assert.equal(expanded.hiddenCount, 0);
+
+    // When local count is smaller than budget, extra slots go to remote
+    const fewLocals = selectVisibleContainedBranches([...locals.slice(0, 3), ...remotes], false, 12);
+    assert.equal(fewLocals.visible.length, 12);
+    assert.equal(fewLocals.hiddenCount, 0);
   });
 });

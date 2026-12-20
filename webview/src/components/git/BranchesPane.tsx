@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import type { BranchInfo, RepoOperationState, TagInfo } from '@protocol/messages';
+import type { BranchInfo, RepoOperationState, TagInfo, WorktreeInfo } from '@protocol/messages';
 import {
   IconBranch,
   IconChevronDown,
@@ -9,6 +9,7 @@ import {
   IconCollapseAll,
   IconCompare,
   IconExpandAll,
+  IconExternal,
   IconFetch,
   IconFolder,
   IconHistory,
@@ -22,6 +23,7 @@ import {
   IconStar,
   IconTarget,
   IconTrash,
+  IconWorktree,
 } from '../icons/IdeaIcons';
 import { Popover } from '../common/Popover';
 import type { ContextMenuEntry } from '../common/ContextMenu';
@@ -30,16 +32,21 @@ import { buildBranchTree, type BranchTreeNode } from '../../utils/branchTree';
 interface BranchesPaneProps {
   branches: BranchInfo[];
   tags: TagInfo[];
+  worktrees: WorktreeInfo[];
   headBranch: string;
   isDetached: boolean;
   operationState?: RepoOperationState;
   selectedBranch: BranchInfo | null;
+  isHeadFiltered?: boolean;
   groupByDirectory: boolean;
   showBranchesPane: boolean;
   onToggleShowBranches: () => void;
   onSelectBranch: (branch: BranchInfo | null) => void;
   onFilterByBranch: (branchName: string) => void;
   onNavigateToHash: (hash: string) => void;
+  onOpenWorktree: (worktreePath: string) => void;
+  onWorktreeAction: (action: 'openNewWindow' | 'remove' | 'prune' | 'create', worktree?: WorktreeInfo) => void;
+  onOpenWorktreesTab: () => void;
   onBranchAction: (
     action:
       | 'checkout'
@@ -55,7 +62,10 @@ interface BranchesPaneProps {
       | 'fetch'
       | 'toggleFavorite'
       | 'compareWithCurrent'
-      | 'showDiffWithWorking',
+      | 'showDiffWithWorking'
+      | 'openWorktree'
+      | 'createWorktree'
+      | 'removeWorktree',
     branch: BranchInfo
   ) => void;
   onTagAction: (action: 'checkout' | 'newBranchFrom' | 'delete' | 'push', tag: TagInfo) => void;
@@ -71,16 +81,21 @@ interface BranchesPaneProps {
 export const BranchesPane: React.FC<BranchesPaneProps> = ({
   branches,
   tags,
+  worktrees,
   headBranch,
   isDetached,
   operationState,
   selectedBranch,
+  isHeadFiltered = false,
   groupByDirectory,
   showBranchesPane,
   onToggleShowBranches,
   onSelectBranch,
   onFilterByBranch,
   onNavigateToHash,
+  onOpenWorktree,
+  onWorktreeAction,
+  onOpenWorktreesTab,
   onBranchAction,
   onTagAction,
   onNewBranchClick,
@@ -133,6 +148,22 @@ export const BranchesPane: React.FC<BranchesPaneProps> = ({
     () => tags.filter((t) => matchesSearch(t.name)),
     [tags, normalizedQuery]
   );
+  const linkedWorktrees = useMemo(
+    () =>
+      worktrees.filter(
+        (wt) =>
+          !wt.isBare &&
+          !wt.isCurrent &&
+          (!normalizedQuery ||
+            (wt.branch?.toLowerCase().includes(normalizedQuery) ?? false) ||
+            wt.path.toLowerCase().includes(normalizedQuery))
+      ),
+    [worktrees, normalizedQuery]
+  );
+  const totalLinkedWorktrees = useMemo(
+    () => worktrees.filter((wt) => !wt.isBare && !wt.isCurrent).length,
+    [worktrees]
+  );
 
   const localTree = useMemo(
     () => buildBranchTree(localBranches, groupByDirectory, 'local'),
@@ -157,13 +188,30 @@ export const BranchesPane: React.FC<BranchesPaneProps> = ({
 
   const expandAll = () => setCollapsed(new Set());
   const collapseAll = () =>
-    setCollapsed(new Set(['group:favorites', 'group:recent', 'group:local', 'group:remote', 'group:tags']));
+    setCollapsed(
+      new Set(['group:favorites', 'group:recent', 'group:local', 'group:remote', 'group:worktrees', 'group:tags'])
+    );
 
   const openBranchMenu = (e: React.MouseEvent, b: BranchInfo) => {
     e.preventDefault();
     onSelectBranch(b);
     const items: ContextMenuEntry[] = [
-      ...(!b.isCurrent
+      ...(b.worktreePath
+        ? [
+            {
+              id: 'openWorktree',
+              label: b.worktreePrunable ? '清理失效 Worktree...' : '在新窗口中打开 Worktree',
+              onClick: () => onBranchAction('openWorktree', b),
+            },
+            {
+              id: 'copyWorktreePath',
+              label: '复制 Worktree 路径',
+              onClick: () => onCopyText(b.worktreePath!, 'Worktree 路径'),
+            },
+            { type: 'separator' as const },
+          ]
+        : []),
+      ...(!b.isCurrent && !b.worktreePath
         ? [{ id: 'checkout', label: '签出 (Checkout)', onClick: () => onBranchAction('checkout', b) }]
         : []),
       {
@@ -171,13 +219,26 @@ export const BranchesPane: React.FC<BranchesPaneProps> = ({
         label: `从 '${b.name}' 新建分支...`,
         onClick: () => onBranchAction('newBranchFrom', b),
       },
-      ...(!b.isCurrent
+      ...(!b.isCurrent && !b.worktreePath
         ? [
             {
-              id: 'checkoutAndRebase',
-              label: `签出并变基到 '${headBranch}'`,
-              onClick: () => onBranchAction('checkoutAndRebase', b),
+              id: 'createWorktree',
+              label: '创建 Worktree 并在新窗口打开...',
+              onClick: () => onBranchAction('createWorktree', b),
             },
+          ]
+        : []),
+      ...(!b.isCurrent
+        ? [
+            ...(!b.worktreePath
+              ? [
+                  {
+                    id: 'checkoutAndRebase',
+                    label: `签出并变基到 '${headBranch}'`,
+                    onClick: () => onBranchAction('checkoutAndRebase', b),
+                  },
+                ]
+              : []),
             { type: 'separator' as const },
             {
               id: 'compare',
@@ -217,6 +278,16 @@ export const BranchesPane: React.FC<BranchesPaneProps> = ({
             ]),
       ...(b.type === 'local'
         ? [{ id: 'rename', label: '重命名...', onClick: () => onBranchAction('rename', b) }]
+        : []),
+      ...(b.worktreePath
+        ? [
+            {
+              id: 'removeWorktree',
+              label: b.worktreePrunable ? '清理失效 Worktree' : '移除 Worktree...',
+              danger: true,
+              onClick: () => onBranchAction('removeWorktree', b),
+            },
+          ]
         : []),
       ...(!b.isCurrent
         ? [
@@ -262,6 +333,37 @@ export const BranchesPane: React.FC<BranchesPaneProps> = ({
     onOpenContextMenu(e.clientX, e.clientY, items);
   };
 
+  const openWorktreeMenu = (e: React.MouseEvent, wt: WorktreeInfo) => {
+    e.preventDefault();
+    onOpenContextMenu(e.clientX, e.clientY, [
+      {
+        id: 'openWt',
+        label: wt.prunable ? '清理失效 Worktree...' : '在新窗口中打开 Worktree',
+        onClick: () => onOpenWorktree(wt.path),
+      },
+      ...(wt.branch
+        ? [{ id: 'filterWt', label: '在日志中筛选此分支', onClick: () => onFilterByBranch(wt.branch!) }]
+        : []),
+      ...(wt.headHash
+        ? [{ id: 'navWt', label: '在日志中导航到 Head', onClick: () => onNavigateToHash(wt.headHash) }]
+        : []),
+      { type: 'separator' },
+      { id: 'copyWt', label: '复制 Worktree 路径', onClick: () => onCopyText(wt.path, 'Worktree 路径') },
+      { id: 'manageWt', label: '打开 Worktree 管理页', onClick: onOpenWorktreesTab },
+      ...(!wt.isMain && !wt.isCurrent
+        ? [
+            { type: 'separator' as const },
+            {
+              id: 'removeWt',
+              label: wt.prunable ? '清理失效 Worktree' : '移除 Worktree...',
+              danger: true,
+              onClick: () => onWorktreeAction('remove', wt),
+            },
+          ]
+        : []),
+    ]);
+  };
+
   const openTagMenu = (e: React.MouseEvent, tag: TagInfo) => {
     e.preventDefault();
     onOpenContextMenu(e.clientX, e.clientY, [
@@ -290,13 +392,21 @@ export const BranchesPane: React.FC<BranchesPaneProps> = ({
         key={`${keyPrefix}:${b.fullName}`}
         className={`ig-branch-row${isSel ? ' selected' : ''}${b.isCurrent ? ' current-branch' : ''}`}
         style={{ paddingLeft: 10 + depth * 14 }}
-        title={`${b.name}${b.upstream ? ` → ${b.upstream}` : ''}`}
-        onClick={() => onSelectBranch(b)}
+        title={`${b.name}${b.upstream ? ` → ${b.upstream}` : ''}${b.worktreePath ? ` · Worktree: ${b.worktreePath}` : ''}`}
+        onClick={() => {
+          onSelectBranch(b);
+          onFilterByBranch(b.name);
+        }}
         onDoubleClick={() => onNavigateToHash(b.hash)}
         onContextMenu={(e) => openBranchMenu(e, b)}
       >
         {b.isCurrent ? (
           <IconRefTag size={13} color={iconColor} outlined />
+        ) : b.worktreePath ? (
+          <IconWorktree
+            size={13}
+            color={b.worktreePrunable ? 'var(--ig-status-conflict)' : 'var(--ig-focus)'}
+          />
         ) : (
           <IconBranch size={13} color={iconColor} />
         )}
@@ -317,17 +427,36 @@ export const BranchesPane: React.FC<BranchesPaneProps> = ({
             )}
           </span>
         )}
-        <button
-          type="button"
-          className={`ig-branch-fav-btn${b.isFavorite ? ' starred' : ''}`}
-          title={b.isFavorite ? '取消收藏' : '收藏分支'}
-          onClick={(e) => {
-            e.stopPropagation();
-            onBranchAction('toggleFavorite', b);
-          }}
-        >
-          <IconStar size={11} filled={b.isFavorite} />
-        </button>
+        <span className="ig-branch-row-trailing">
+          {b.worktreePath && (
+            <button
+              type="button"
+              className={`ig-branch-wt-btn${b.worktreePrunable ? ' prunable' : ''}`}
+              title={
+                b.worktreePrunable
+                  ? `Worktree 目录已失效 (${b.worktreePath})，点击清理`
+                  : `在新窗口中打开 Worktree (${b.worktreePath})`
+              }
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenWorktree(b.worktreePath!);
+              }}
+            >
+              <IconExternal size={11} />
+            </button>
+          )}
+          <button
+            type="button"
+            className={`ig-branch-fav-btn${b.isFavorite ? ' starred' : ''}`}
+            title={b.isFavorite ? '取消收藏' : '收藏分支'}
+            onClick={(e) => {
+              e.stopPropagation();
+              onBranchAction('toggleFavorite', b);
+            }}
+          >
+            <IconStar size={11} filled={b.isFavorite} />
+          </button>
+        </span>
       </div>
     );
   };
@@ -529,10 +658,13 @@ export const BranchesPane: React.FC<BranchesPaneProps> = ({
           <div className="ig-branch-tree">
             {/* HEAD (Current Branch) quick filter row - exact IDEA 2025.3 */}
             <div
-              className="ig-branch-row"
+              className={`ig-branch-row${isHeadFiltered ? ' selected' : ''}`}
               style={{ paddingLeft: 18 }}
               title={`筛选 HEAD (${operationState?.kind === 'rebase' && operationState.branch ? `${operationState.branch} @ ${headBranch}` : headBranch})`}
-              onClick={() => onFilterByBranch('HEAD')}
+              onClick={() => {
+                onSelectBranch(null);
+                onFilterByBranch('HEAD');
+              }}
             >
               <span className="ig-tree-name">
                 HEAD(
@@ -610,6 +742,81 @@ export const BranchesPane: React.FC<BranchesPaneProps> = ({
               <span className="ig-tree-dir-hint">{remoteBranches.length}</span>
             </div>
             {!collapsed.has('group:remote') && renderNodes(remoteTree, 1, 'remote')}
+
+            {/* Worktrees (shown whenever linked worktrees exist) */}
+            {totalLinkedWorktrees > 0 && (
+              <>
+                <div
+                  className="ig-branch-row"
+                  style={{ paddingLeft: 4 }}
+                  onClick={() => toggleGroup('group:worktrees')}
+                >
+                  <span className="ig-tree-chevron">
+                    {collapsed.has('group:worktrees') ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}
+                  </span>
+                  <IconWorktree size={12} color="var(--ig-focus)" />
+                  <span className="ig-branch-group-label">工作树</span>
+                  <span className="ig-tree-dir-hint">{linkedWorktrees.length}</span>
+                  <button
+                    type="button"
+                    className="ig-branch-manage-btn"
+                    title="打开 Worktree 管理页"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenWorktreesTab();
+                    }}
+                  >
+                    管理
+                  </button>
+                </div>
+                {!collapsed.has('group:worktrees') &&
+                  linkedWorktrees.map((wt) => {
+                    const wtLabel = wt.branch || `游离 HEAD (${wt.headHash.slice(0, 7)})`;
+                    return (
+                      <div
+                        key={`wt:${wt.path}`}
+                        className="ig-branch-row"
+                        style={{ paddingLeft: 24 }}
+                        title={`${wtLabel} · ${wt.path}${wt.prunable ? ' (目录已失效)' : ''}`}
+                        onClick={() => {
+                          if (wt.branch) {
+                            const matched = branches.find((b) => b.type === 'local' && b.name === wt.branch) ?? null;
+                            onSelectBranch(matched);
+                            onFilterByBranch(wt.branch);
+                          } else if (wt.headHash) {
+                            onNavigateToHash(wt.headHash);
+                          }
+                        }}
+                        onDoubleClick={() => onOpenWorktree(wt.path)}
+                        onContextMenu={(e) => openWorktreeMenu(e, wt)}
+                      >
+                        <IconWorktree
+                          size={12}
+                          color={wt.prunable ? 'var(--ig-status-conflict)' : 'var(--ig-focus)'}
+                        />
+                        <span className="ig-tree-name">{wtLabel}</span>
+                        <span className="ig-branch-row-trailing">
+                          <button
+                            type="button"
+                            className={`ig-branch-wt-btn${wt.prunable ? ' prunable' : ''}`}
+                            title={
+                              wt.prunable
+                                ? `Worktree 目录已失效 (${wt.path})，点击清理`
+                                : `在新窗口中打开 Worktree (${wt.path})`
+                            }
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenWorktree(wt.path);
+                            }}
+                          >
+                            <IconExternal size={11} />
+                          </button>
+                        </span>
+                      </div>
+                    );
+                  })}
+              </>
+            )}
 
             {/* Tags */}
             <div

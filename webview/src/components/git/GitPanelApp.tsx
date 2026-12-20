@@ -19,7 +19,14 @@ import {
   type RepoInfo,
   type TagInfo,
   type UiPreferences,
+  type WorktreeInfo,
 } from '@protocol/messages';
+import {
+  applyBranchFilter,
+  didBranchFilterChange,
+  pruneStaleBranchFilter,
+  resolveSelectedBranchForFilter,
+} from '@protocol/logFilter';
 import { getVsCodeApi } from '../../vscodeApi';
 import { ContextMenu, type ContextMenuEntry, type ContextMenuState } from '../common/ContextMenu';
 import { GlobalTooltip } from '../common/GlobalTooltip';
@@ -35,6 +42,7 @@ import {
   IconPlus,
   IconPull,
   IconPush,
+  IconWorktree,
 } from '../icons/IdeaIcons';
 import { BranchCompareTab } from './BranchCompareTab';
 import { BranchesPane } from './BranchesPane';
@@ -52,6 +60,7 @@ import {
   UpdateProjectModal,
 } from './GitModals';
 import { LogToolbar } from './LogToolbar';
+import { WorktreesTab } from './WorktreesTab';
 
 const vscode = getVsCodeApi();
 const post = (msg: GitPanelToExtMessage) => vscode.postMessage(msg);
@@ -75,6 +84,7 @@ const DEFAULT_PREFS: UiPreferences = {
 
 type PanelTab =
   | { id: string; kind: 'log'; title: string; filter: LogFilter; limit: number }
+  | { id: 'worktrees'; kind: 'worktrees'; title: string }
   | { id: 'console'; kind: 'console'; title: string }
   | { id: string; kind: 'history'; title: string; path: string; startLine?: number; endLine?: number }
   | { id: string; kind: 'compare'; title: string; baseBranch: string; targetBranch: string };
@@ -107,6 +117,8 @@ export const GitPanelApp: React.FC = () => {
   const [branches, setBranches] = useState<BranchInfo[]>([]);
   const [tags, setTags] = useState<TagInfo[]>([]);
   const [remotes, setRemotes] = useState<RemoteInfo[]>([]);
+  const [worktrees, setWorktrees] = useState<WorktreeInfo[]>([]);
+  const [worktreesLoading, setWorktreesLoading] = useState(false);
   const [users, setUsers] = useState<string[]>([]);
   const [prefs, setPrefs] = useState<UiPreferences>(DEFAULT_PREFS);
   const [consoleEntries, setConsoleEntries] = useState<ConsoleEntry[]>([]);
@@ -114,9 +126,12 @@ export const GitPanelApp: React.FC = () => {
 
   const [tabs, setTabs] = useState<PanelTab[]>([
     { id: 'log-1', kind: 'log', title: '日志', filter: { ...DEFAULT_LOG_FILTER }, limit: 500 },
+    { id: 'worktrees', kind: 'worktrees', title: '工作树' },
     { id: 'console', kind: 'console', title: '控制台' },
   ]);
   const [activeTabId, setActiveTabId] = useState('log-1');
+  const activeTabIdRef = useRef(activeTabId);
+  activeTabIdRef.current = activeTabId;
   const logSeqRef = useRef(1);
 
   const [logDataMap, setLogDataMap] = useState<Record<string, LogTabData>>({
@@ -185,15 +200,54 @@ export const GitPanelApp: React.FC = () => {
           setConsoleEntries(msg.consoleEntries);
           setUsers(msg.users);
           break;
-        case 'refsUpdated':
+        case 'refsUpdated': {
+          const validRefNames = new Set([
+            ...msg.branches.map((b) => b.name),
+            ...msg.tags.map((t) => t.name),
+          ]);
           setBranches(msg.branches);
           setTags(msg.tags);
           setRemotes(msg.remotes);
+          setWorktrees((prev) => {
+            const byPath = new Map(prev.map((w) => [w.path, w]));
+            return msg.worktrees.map((w) => {
+              const old = byPath.get(w.path);
+              return old
+                ? {
+                    ...w,
+                    headSubject: old.headSubject,
+                    headDateFormatted: old.headDateFormatted,
+                    changedFilesCount: old.changedFilesCount,
+                  }
+                : w;
+            });
+          });
           setActiveRepo(msg.repo);
+          if (activeTabIdRef.current === 'worktrees') {
+            post({ type: 'loadWorktrees' });
+          }
           setSelectedBranch((cur) =>
             cur ? (msg.branches.find((b) => b.fullName === cur.fullName) ?? null) : null
           );
+          if (validRefNames.size > 0) {
+            setTabs((prev) => {
+              let anyChanged = false;
+              const next = prev.map((t) => {
+                if (t.kind !== 'log') {
+                  return t;
+                }
+                const pruned = pruneStaleBranchFilter(t.filter, validRefNames);
+                if (!pruned.changed) {
+                  return t;
+                }
+                anyChanged = true;
+                return { ...t, filter: pruned.filter };
+              });
+              return anyChanged ? next : prev;
+            });
+          }
           break;
+        }
         case 'logLoaded':
           setLogDataMap((prev) => {
             const cur = prev[msg.tabId] ?? emptyTabData();
@@ -244,6 +298,10 @@ export const GitPanelApp: React.FC = () => {
           break;
         case 'consoleCleared':
           setConsoleEntries([]);
+          break;
+        case 'worktreesLoaded':
+          setWorktrees(msg.worktrees);
+          setWorktreesLoading(false);
           break;
         case 'openFileHistoryTab':
           openFileHistoryTab(msg.path, msg.startLine, msg.endLine);
@@ -367,16 +425,19 @@ export const GitPanelApp: React.FC = () => {
       limit: 500,
     };
     setTabs((prev) => {
+      const worktreesIdx = prev.findIndex((t) => t.id === 'worktrees');
       const consoleIdx = prev.findIndex((t) => t.id === 'console');
-      if (consoleIdx >= 0) {
+      const insertAt = worktreesIdx >= 0 ? worktreesIdx : consoleIdx;
+      if (insertAt >= 0) {
         const copy = [...prev];
-        copy.splice(consoleIdx, 0, newTab);
+        copy.splice(insertAt, 0, newTab);
         return copy;
       }
       return [...prev, newTab];
     });
     setLogDataMap((prev) => ({ ...prev, [id]: emptyTabData() }));
     setActiveTabId(id);
+    setSelectedBranch(null);
     post({ type: 'loadLog', tabId: id, filter: newTab.filter, limit: newTab.limit });
   };
 
@@ -384,7 +445,11 @@ export const GitPanelApp: React.FC = () => {
     setTabs((prev) => {
       const next = prev.filter((t) => t.id !== id);
       if (activeTabId === id) {
-        setActiveTabId(next[0]?.id ?? 'log-1');
+        const fallback = next[0];
+        setActiveTabId(fallback?.id ?? 'log-1');
+        if (fallback?.kind === 'log') {
+          setSelectedBranch(resolveSelectedBranchForFilter(fallback.filter, branches));
+        }
       }
       return next;
     });
@@ -526,6 +591,14 @@ export const GitPanelApp: React.FC = () => {
     setContextMenu({ x: e.clientX, y: e.clientY, items });
   };
 
+  const openWorktreesTab = useCallback(() => {
+    setActiveTabId('worktrees');
+    setWorktreesLoading(true);
+    post({ type: 'loadWorktrees' });
+  }, []);
+
+  const linkedWorktreesCount = worktrees.filter((w) => !w.isBare && !w.isMain).length;
+
   if (repos.length === 0 && !activeRepo) {
     return (
       <div className="ig-git-shell">
@@ -545,19 +618,31 @@ export const GitPanelApp: React.FC = () => {
         <div className="ig-tab-list">
           {tabs.map((tab) => {
             const isActive = tab.id === activeTabId;
-            const closable = tab.id !== 'log-1' && tab.id !== 'console';
+            const closable = tab.id !== 'log-1' && tab.id !== 'worktrees' && tab.id !== 'console';
             return (
               <div
                 key={tab.id}
                 role="tab"
                 aria-selected={isActive}
                 className={`ig-tab${isActive ? ' active' : ''}`}
-                onClick={() => setActiveTabId(tab.id)}
+                onClick={() => {
+                  setActiveTabId(tab.id);
+                  if (tab.kind === 'log') {
+                    setSelectedBranch(resolveSelectedBranchForFilter(tab.filter, branches));
+                  } else if (tab.kind === 'worktrees') {
+                    setWorktreesLoading(true);
+                    post({ type: 'loadWorktrees' });
+                  }
+                }}
               >
+                {tab.kind === 'worktrees' && <IconWorktree size={13} />}
                 {tab.kind === 'console' && <IconConsole size={13} />}
                 {tab.kind === 'history' && <IconHistory size={13} />}
                 {tab.kind === 'compare' && <IconCompare size={13} />}
                 <span>{tab.title}</span>
+                {tab.kind === 'worktrees' && linkedWorktreesCount > 0 && (
+                  <span className="ig-tab-badge">{linkedWorktreesCount}</span>
+                )}
                 {closable && (
                   <span
                     className="ig-tab-close"
@@ -667,7 +752,35 @@ export const GitPanelApp: React.FC = () => {
 
       {/* Main Content Area */}
       <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
-        {activeTab.kind === 'console' ? (
+        {activeTab.kind === 'worktrees' ? (
+          <WorktreesTab
+            worktrees={worktrees}
+            loading={worktreesLoading}
+            onOpenNewWindow={(wt) => post({ type: 'worktreeAction', action: 'openNewWindow', worktree: wt })}
+            onCreateWorktree={() => post({ type: 'worktreeAction', action: 'create' })}
+            onRemoveWorktree={(wt) => post({ type: 'worktreeAction', action: 'remove', worktree: wt })}
+            onPruneWorktrees={() => post({ type: 'worktreeAction', action: 'prune' })}
+            onRefresh={() => {
+              setWorktreesLoading(true);
+              post({ type: 'loadWorktrees' });
+            }}
+            onViewInLog={(branchName, headHash) => {
+              setActiveTabId('log-1');
+              const log1 = tabs.find((t) => t.id === 'log-1');
+              if (branchName && log1 && log1.kind === 'log') {
+                const matched = branches.find((b) => b.type === 'local' && b.name === branchName) ?? null;
+                setSelectedBranch(matched);
+                const res = applyBranchFilter(log1.filter, branchName);
+                if (res.changed) {
+                  updateLogFilter('log-1', res.filter, true);
+                }
+              } else if (headHash) {
+                navigateToHashOrRef('log-1', headHash);
+              }
+            }}
+            onCopyPath={(p) => post({ type: 'copyText', text: p, label: 'Worktree 路径' })}
+          />
+        ) : activeTab.kind === 'console' ? (
           <ConsoleTab
             entries={consoleEntries}
             onClear={() => post({ type: 'clearConsole' })}
@@ -857,9 +970,16 @@ export const GitPanelApp: React.FC = () => {
                       preferences={prefs}
                       canCherryPick={tabData.selectedHashes.length > 0}
                       loading={tabData.loading}
-                      onChangeFilter={(next) =>
-                        updateLogFilter(activeTab.id, next, next.query === activeTab.filter.query)
-                      }
+                      onChangeFilter={(next) => {
+                        if (didBranchFilterChange(activeTab.filter, next)) {
+                          setSelectedBranch(resolveSelectedBranchForFilter(next, branches));
+                        }
+                        updateLogFilter(
+                          activeTab.id,
+                          next,
+                          next.query === activeTab.filter.query || next.query === ''
+                        );
+                      }}
                       onRefresh={() =>
                         post({
                           type: 'refresh',
@@ -926,10 +1046,16 @@ export const GitPanelApp: React.FC = () => {
                   <BranchesPane
                     branches={branches}
                     tags={tags}
+                    worktrees={worktrees}
                     headBranch={activeRepo?.headBranch ?? ''}
                     isDetached={Boolean(activeRepo?.isDetached)}
                     operationState={activeRepo?.operationState}
                     selectedBranch={selectedBranch}
+                    isHeadFiltered={
+                      activeTab.filter.branchPreset === 'head' &&
+                      activeTab.filter.branches.length === 0 &&
+                      !selectedBranch
+                    }
                     groupByDirectory={prefs.groupBranchesByDirectory}
                     showBranchesPane={prefs.showBranchesPane}
                     onToggleShowBranches={() =>
@@ -937,13 +1063,17 @@ export const GitPanelApp: React.FC = () => {
                     }
                     onSelectBranch={setSelectedBranch}
                     onFilterByBranch={(branchName) => {
-                      const nextFilter: LogFilter =
-                        branchName === 'HEAD'
-                          ? { ...activeTab.filter, branchPreset: 'head', branches: [] }
-                          : { ...activeTab.filter, branchPreset: 'custom', branches: [branchName] };
-                      updateLogFilter(activeTab.id, nextFilter, true);
+                      const res = applyBranchFilter(activeTab.filter, branchName);
+                      if (res.changed) {
+                        updateLogFilter(activeTab.id, res.filter, true);
+                      }
                     }}
                     onNavigateToHash={(hash) => navigateToHashOrRef(activeTab.id, hash)}
+                    onOpenWorktree={(p) => post({ type: 'openWorktree', path: p })}
+                    onWorktreeAction={(action, worktree) =>
+                      post({ type: 'worktreeAction', action, worktree })
+                    }
+                    onOpenWorktreesTab={openWorktreesTab}
                     onBranchAction={(action, branch) => {
                       if (action === 'pull' || (action === 'update' && branch.isCurrent)) {
                         setUpdateModalOpen(true);

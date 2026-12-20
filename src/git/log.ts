@@ -241,6 +241,9 @@ export function buildLogArgs(filter: LogFilter, limit: number): string[] {
   const cleanPaths = filter.paths.map((p) => p.trim()).filter(Boolean);
   if (cleanPaths.length > 0) {
     args.push('--', ...cleanPaths);
+  } else if (filter.branches.length > 0) {
+    // Disambiguate branch names that collide with a directory/file path (e.g. branch "test" with "test/").
+    args.push('--');
   }
 
   return args;

@@ -30,6 +30,23 @@ export interface RepoInfo {
   currentUserEmail?: string;
 }
 
+export interface WorktreeInfo {
+  path: string;
+  headHash: string;
+  branch?: string;
+  isDetached: boolean;
+  isMain: boolean;
+  isCurrent: boolean;
+  isBare?: boolean;
+  locked?: boolean;
+  lockReason?: string;
+  prunable?: boolean;
+  prunableReason?: string;
+  headSubject?: string;
+  headDateFormatted?: string;
+  changedFilesCount?: number;
+}
+
 export interface BranchInfo {
   name: string;
   fullName: string;
@@ -43,6 +60,8 @@ export interface BranchInfo {
   hash: string;
   remote?: string;
   lastCommitTimestamp?: number;
+  worktreePath?: string;
+  worktreePrunable?: boolean;
 }
 
 export interface TagInfo {
@@ -148,12 +167,21 @@ export interface ChangedFile {
   changelistId?: string;
 }
 
+export interface ContainedBranchInfo {
+  name: string;
+  fullName: string;
+  type: 'local' | 'remote';
+  isCurrent?: boolean;
+  remote?: string;
+}
+
 export interface CommitDetails {
   commit: CommitRecord;
   dateFull: string;
   committerDateFull: string;
   files: ChangedFile[];
   containedInBranches: string[];
+  containedInBranchRefs?: ContainedBranchInfo[];
   containedInTags: string[];
   totalAdditions: number;
   totalDeletions: number;
@@ -377,7 +405,10 @@ export type GitPanelToExtMessage =
   | { type: 'updatePreferences'; patch: Partial<UiPreferences> }
   | { type: 'clearConsole' }
   /* Branch operations */
-  | { type: 'branchAction'; action: 'checkout' | 'newBranchFrom' | 'checkoutAndRebase' | 'rebaseOnto' | 'mergeIntoCurrent' | 'rename' | 'delete' | 'push' | 'pull' | 'update' | 'fetch' | 'toggleFavorite' | 'compareWithCurrent' | 'showDiffWithWorking'; branch: BranchInfo }
+  | { type: 'branchAction'; action: 'checkout' | 'newBranchFrom' | 'checkoutAndRebase' | 'rebaseOnto' | 'mergeIntoCurrent' | 'rename' | 'delete' | 'push' | 'pull' | 'update' | 'fetch' | 'toggleFavorite' | 'compareWithCurrent' | 'showDiffWithWorking' | 'openWorktree' | 'createWorktree' | 'removeWorktree'; branch: BranchInfo }
+  | { type: 'openWorktree'; path: string }
+  | { type: 'loadWorktrees' }
+  | { type: 'worktreeAction'; action: 'openNewWindow' | 'remove' | 'prune' | 'create'; worktree?: WorktreeInfo }
   | { type: 'fetchAll' }
   | { type: 'pullCurrent'; rebase?: boolean }
   | { type: 'openPushDialog' }
@@ -400,7 +431,8 @@ export type GitPanelToExtMessage =
 
 export type ExtToGitPanelMessage =
   | { type: 'init'; repos: RepoInfo[]; activeRepoId: string; preferences: UiPreferences; consoleEntries: ConsoleEntry[]; users: string[] }
-  | { type: 'refsUpdated'; branches: BranchInfo[]; tags: TagInfo[]; remotes: RemoteInfo[]; repo: RepoInfo }
+  | { type: 'refsUpdated'; branches: BranchInfo[]; tags: TagInfo[]; remotes: RemoteInfo[]; worktrees: WorktreeInfo[]; repo: RepoInfo }
+  | { type: 'worktreesLoaded'; worktrees: WorktreeInfo[] }
   | { type: 'logLoaded'; tabId: string; rows: LogRow[]; hasMore: boolean; totalLoaded: number; append?: boolean }
   | { type: 'commitDetailsLoaded'; tabId: string; details: CommitDetails | null }
   | { type: 'embeddedDiffLoaded'; tabId: string; diff: DiffFilePayload | null }

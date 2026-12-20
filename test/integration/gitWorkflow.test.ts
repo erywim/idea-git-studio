@@ -8,7 +8,7 @@ import { GitCli } from '../../src/git/cli';
 import { loadCommitDetails, loadFileDiff, loadThreeWayMergeFile } from '../../src/git/details';
 import { loadCommitLog, loadFileHistory } from '../../src/git/log';
 import { GitOperations } from '../../src/git/operations';
-import { loadRefsSnapshot } from '../../src/git/refs';
+import { loadEnrichedWorktrees, loadRefsSnapshot } from '../../src/git/refs';
 import { loadShelves, loadStashes, loadWorkingTreeStatus } from '../../src/git/status';
 import { DEFAULT_LOG_FILTER } from '../../src/protocol/messages';
 
@@ -198,5 +198,92 @@ describe('Real Git Repository Integration Workflows', () => {
       }
     );
     assert.equal(logAfter.rows[0].subject, 'feat: reworded via interactive rebase');
+  });
+
+  it('filters log by a branch whose name collides with a workspace directory', async () => {
+    await fs.mkdir(path.join(repoRoot, 'test'), { recursive: true });
+    await fs.writeFile(path.join(repoRoot, 'test', 'sample.txt'), 'dir collision\n', 'utf8');
+    await ops.createBranch(repoRoot, { name: 'test', baseRef: 'HEAD', checkout: true });
+    await ops.commit(repoRoot, {
+      message: 'feat: commit on branch named test',
+      paths: ['test/sample.txt'],
+      amend: false,
+      signOff: false,
+      useStaging: false,
+    });
+
+    const filteredLog = await loadCommitLog(
+      cli,
+      repoRoot,
+      { ...DEFAULT_LOG_FILTER, branchPreset: 'custom', branches: ['test'] },
+      50,
+      {
+        headHash: '',
+        remoteNames: new Set(),
+        locale: 'zh-CN',
+      }
+    );
+    assert.ok(filteredLog.rows.length > 0);
+    assert.equal(filteredLog.rows[0].subject, 'feat: commit on branch named test');
+  });
+
+  it('loads containing local slash-named branches and remote origin/* branches accurately', async () => {
+    const headHash = (await cli.exec(['rev-parse', 'HEAD'], { cwd: repoRoot })).stdout.trim();
+    await ops.createBranch(repoRoot, { name: 'fix/slash-local', baseRef: 'HEAD', checkout: false });
+    await cli.exec(['update-ref', 'refs/remotes/origin/main', headHash], { cwd: repoRoot });
+    await cli.exec(['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main'], { cwd: repoRoot });
+
+    const details = await loadCommitDetails(cli, repoRoot, [headHash], new Set(['origin']));
+    assert.ok(details);
+    const refs = details.containedInBranchRefs ?? [];
+    const localSlash = refs.find((r) => r.name === 'fix/slash-local');
+    const remoteMain = refs.find((r) => r.name === 'origin/main');
+
+    assert.equal(localSlash?.type, 'local');
+    assert.equal(remoteMain?.type, 'remote');
+    assert.equal(remoteMain?.remote, 'origin');
+    assert.equal(refs.some((r) => r.name === 'origin' || r.fullName.endsWith('/HEAD')), false);
+  });
+
+  it('detects active linked worktrees strictly, enriches dirty status, and supports create/remove/prune', async () => {
+    // Plain local branch whose name starts with "worktree-" is NOT an active worktree
+    await ops.createBranch(repoRoot, { name: 'worktree-plain-branch', baseRef: 'HEAD', checkout: false });
+    await ops.createBranch(repoRoot, { name: 'feature/real-wt', baseRef: 'HEAD', checkout: false });
+
+    const wtDir = path.join(tmpDir, 'linked-wt-real');
+    const createdPath = await ops.createWorktree(repoRoot, {
+      targetPath: wtDir,
+      branchName: 'feature/real-wt',
+      branchType: 'local',
+    });
+
+    const snap = await loadRefsSnapshot(cli, 'r1', repoRoot, [], []);
+    const realWtBranch = snap.branches.find((b) => b.type === 'local' && b.name === 'feature/real-wt');
+    const plainBranch = snap.branches.find((b) => b.type === 'local' && b.name === 'worktree-plain-branch');
+
+    assert.ok(realWtBranch?.worktreePath);
+    assert.equal(path.basename(realWtBranch.worktreePath), 'linked-wt-real');
+    assert.equal(plainBranch?.worktreePath, undefined);
+    assert.equal(snap.worktrees.length, 2);
+
+    // Dirty the linked worktree and verify enriched metadata
+    await fs.writeFile(path.join(createdPath, 'wt-dirty.txt'), 'uncommitted\n', 'utf8');
+    const enriched = await loadEnrichedWorktrees(cli, repoRoot, 'zh-CN');
+    const linked = enriched.find((w) => !w.isMain);
+    assert.ok(linked);
+    assert.equal(linked.branch, 'feature/real-wt');
+    assert.equal(linked.isCurrent, false);
+    assert.equal(linked.changedFilesCount, 1);
+    assert.ok(linked.headSubject);
+
+    // Non-forced remove protects dirty worktree; forced remove succeeds cleanly
+    await assert.rejects(() => ops.removeWorktree(repoRoot, createdPath, false));
+    await ops.removeWorktree(repoRoot, createdPath, true);
+    const snapAfter = await loadRefsSnapshot(cli, 'r1', repoRoot, [], []);
+    assert.equal(snapAfter.worktrees.length, 1);
+    assert.equal(
+      snapAfter.branches.find((b) => b.type === 'local' && b.name === 'feature/real-wt')?.worktreePath,
+      undefined
+    );
   });
 });

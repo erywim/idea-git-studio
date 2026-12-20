@@ -1,0 +1,133 @@
+import type { BranchInfo, ContainedBranchInfo, LogFilter } from './messages';
+
+export type ClearableFilterDimension = 'branch' | 'user' | 'date' | 'path';
+
+export function isBranchFilterActive(filter: LogFilter): boolean {
+  return filter.branchPreset !== 'all' || filter.branches.length > 0;
+}
+
+export function didBranchFilterChange(prev: LogFilter, next: LogFilter): boolean {
+  if (prev.branchPreset !== next.branchPreset) {
+    return true;
+  }
+  if (prev.branches.length !== next.branches.length) {
+    return true;
+  }
+  for (let i = 0; i < prev.branches.length; i++) {
+    if (prev.branches[i] !== next.branches[i]) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function applyBranchFilter(
+  filter: LogFilter,
+  branchName: string
+): { filter: LogFilter; changed: boolean } {
+  if (branchName === 'HEAD') {
+    if (filter.branchPreset === 'head' && filter.branches.length === 0) {
+      return { filter, changed: false };
+    }
+    return {
+      filter: { ...filter, branchPreset: 'head', branches: [] },
+      changed: true,
+    };
+  }
+
+  if (
+    filter.branchPreset === 'custom' &&
+    filter.branches.length === 1 &&
+    filter.branches[0] === branchName
+  ) {
+    return { filter, changed: false };
+  }
+
+  return {
+    filter: { ...filter, branchPreset: 'custom', branches: [branchName] },
+    changed: true,
+  };
+}
+
+export function clearFilterDimension(
+  filter: LogFilter,
+  dim: ClearableFilterDimension
+): LogFilter {
+  switch (dim) {
+    case 'branch':
+      return { ...filter, branchPreset: 'all', branches: [] };
+    case 'user':
+      return { ...filter, users: [] };
+    case 'date':
+      return { ...filter, datePreset: 'all', dateAfter: undefined, dateBefore: undefined };
+    case 'path':
+      return { ...filter, paths: [] };
+  }
+}
+
+export function pruneStaleBranchFilter(
+  filter: LogFilter,
+  validRefNames: ReadonlySet<string>
+): { filter: LogFilter; changed: boolean } {
+  if (filter.branches.length === 0 || validRefNames.size === 0) {
+    return { filter, changed: false };
+  }
+  const surviving = filter.branches.filter((name) => validRefNames.has(name));
+  if (surviving.length === filter.branches.length) {
+    return { filter, changed: false };
+  }
+  return {
+    filter: {
+      ...filter,
+      branches: surviving,
+      branchPreset: surviving.length > 0 ? 'custom' : 'all',
+    },
+    changed: true,
+  };
+}
+
+export function resolveSelectedBranchForFilter(
+  filter: LogFilter,
+  branches: readonly BranchInfo[]
+): BranchInfo | null {
+  if (filter.branchPreset === 'custom' && filter.branches.length === 1) {
+    return branches.find((b) => b.name === filter.branches[0]) ?? null;
+  }
+  return null;
+}
+
+export function selectVisibleContainedBranches(
+  refs: readonly ContainedBranchInfo[],
+  expanded: boolean,
+  maxCollapsed = 12
+): { visible: ContainedBranchInfo[]; hiddenCount: number } {
+  if (expanded || refs.length <= maxCollapsed) {
+    return { visible: [...refs], hiddenCount: 0 };
+  }
+
+  const locals = refs.filter((b) => b.type === 'local');
+  const remotes = refs.filter((b) => b.type === 'remote');
+
+  if (locals.length === 0 || remotes.length === 0) {
+    return {
+      visible: refs.slice(0, maxCollapsed),
+      hiddenCount: refs.length - maxCollapsed,
+    };
+  }
+
+  const targetRemote = Math.min(remotes.length, Math.max(2, Math.floor(maxCollapsed / 3)));
+  const targetLocal = Math.min(locals.length, maxCollapsed - targetRemote);
+  const remaining = maxCollapsed - targetLocal - targetRemote;
+  const finalRemote = Math.min(remotes.length, targetRemote + remaining);
+  const finalLocal = Math.min(locals.length, maxCollapsed - finalRemote);
+
+  const visible = [
+    ...locals.slice(0, finalLocal),
+    ...remotes.slice(0, finalRemote),
+  ];
+
+  return {
+    visible,
+    hiddenCount: refs.length - visible.length,
+  };
+}

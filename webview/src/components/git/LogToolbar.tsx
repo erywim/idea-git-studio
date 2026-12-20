@@ -1,6 +1,11 @@
 import React, { useRef, useState } from 'react';
 import type { BranchInfo, LogFilter, UiPreferences } from '@protocol/messages';
 import {
+  clearFilterDimension,
+  isBranchFilterActive,
+  type ClearableFilterDimension,
+} from '@protocol/logFilter';
+import {
   IconCherryPick,
   IconChevronDown,
   IconClose,
@@ -44,10 +49,10 @@ export const LogToolbar: React.FC<LogToolbarProps> = ({
     null | 'branch' | 'user' | 'date' | 'path' | 'graph' | 'view' | 'goto'
   >(null);
 
-  const branchBtnRef = useRef<HTMLButtonElement>(null);
-  const userBtnRef = useRef<HTMLButtonElement>(null);
-  const dateBtnRef = useRef<HTMLButtonElement>(null);
-  const pathBtnRef = useRef<HTMLButtonElement>(null);
+  const branchChipRef = useRef<HTMLDivElement>(null);
+  const userChipRef = useRef<HTMLDivElement>(null);
+  const dateChipRef = useRef<HTMLDivElement>(null);
+  const pathChipRef = useRef<HTMLDivElement>(null);
   const graphBtnRef = useRef<HTMLButtonElement>(null);
   const viewBtnRef = useRef<HTMLButtonElement>(null);
   const gotoBtnRef = useRef<HTMLButtonElement>(null);
@@ -87,8 +92,35 @@ export const LogToolbar: React.FC<LogToolbarProps> = ({
   const pathLabel =
     filter.paths.length > 0 ? `路径: ${filter.paths[0]}${filter.paths.length > 1 ? ` +${filter.paths.length - 1}` : ''}` : '路径';
 
+  const branchActive = isBranchFilterActive(filter);
+  const userActive = filter.users.length > 0;
+  const dateActive = filter.datePreset !== 'all';
+  const pathActive = filter.paths.length > 0;
+
+  const branchTooltip =
+    filter.branches.length > 0 ? `分支: ${filter.branches.join(', ')}` : branchLabel;
+  const pathTooltip =
+    filter.paths.length > 0 ? `路径: ${filter.paths.join(', ')}` : pathLabel;
+
   const toggleMenu = (key: NonNullable<typeof openMenu>) =>
     setOpenMenu((prev) => (prev === key ? null : key));
+
+  const clearFilter = (dim: ClearableFilterDimension) => {
+    onChangeFilter(clearFilterDimension(filter, dim));
+    if (dim === 'branch') {
+      setBranchSearch('');
+    } else if (dim === 'user') {
+      setUserInput('');
+    } else if (dim === 'date') {
+      setCustomAfter('');
+      setCustomBefore('');
+    } else if (dim === 'path') {
+      setPathInput('');
+    }
+    if (openMenu === dim) {
+      setOpenMenu(null);
+    }
+  };
 
   return (
     <div className="ig-log-toolbar">
@@ -130,51 +162,127 @@ export const LogToolbar: React.FC<LogToolbarProps> = ({
       </div>
 
       {/* Branch Filter */}
-      <button
-        ref={branchBtnRef}
-        type="button"
-        className={`ig-filter-chip${filter.branchPreset !== 'all' || filter.branches.length > 0 ? ' active' : ''}`}
-        onClick={() => toggleMenu('branch')}
+      <div
+        ref={branchChipRef}
+        className={`ig-filter-chip${branchActive ? ' active' : ''}`}
       >
-        <span>{branchLabel}</span>
-        <IconChevronDown size={11} />
-      </button>
+        <button
+          type="button"
+          className="ig-filter-chip-trigger"
+          data-tooltip={branchActive ? branchTooltip : undefined}
+          onClick={() => toggleMenu('branch')}
+        >
+          <span className="ig-filter-chip-label">{branchLabel}</span>
+          <IconChevronDown size={11} />
+        </button>
+        {branchActive && (
+          <button
+            type="button"
+            className="ig-filter-chip-clear"
+            title="清除分支筛选"
+            aria-label="清除分支筛选"
+            onClick={(e) => {
+              e.stopPropagation();
+              clearFilter('branch');
+            }}
+          >
+            <IconClose size={10} />
+          </button>
+        )}
+      </div>
 
       {/* User Filter */}
-      <button
-        ref={userBtnRef}
-        type="button"
-        className={`ig-filter-chip${filter.users.length > 0 ? ' active' : ''}`}
-        onClick={() => toggleMenu('user')}
+      <div
+        ref={userChipRef}
+        className={`ig-filter-chip${userActive ? ' active' : ''}`}
       >
-        <span>{userLabel}</span>
-        <IconChevronDown size={11} />
-      </button>
+        <button
+          type="button"
+          className="ig-filter-chip-trigger"
+          data-tooltip={userActive ? userLabel : undefined}
+          onClick={() => toggleMenu('user')}
+        >
+          <span className="ig-filter-chip-label">{userLabel}</span>
+          <IconChevronDown size={11} />
+        </button>
+        {userActive && (
+          <button
+            type="button"
+            className="ig-filter-chip-clear"
+            title="清除用户筛选"
+            aria-label="清除用户筛选"
+            onClick={(e) => {
+              e.stopPropagation();
+              clearFilter('user');
+            }}
+          >
+            <IconClose size={10} />
+          </button>
+        )}
+      </div>
 
       {/* Date Filter */}
-      <button
-        ref={dateBtnRef}
-        type="button"
-        className={`ig-filter-chip${filter.datePreset !== 'all' ? ' active' : ''}`}
-        onClick={() => toggleMenu('date')}
+      <div
+        ref={dateChipRef}
+        className={`ig-filter-chip${dateActive ? ' active' : ''}`}
       >
-        <span>{dateLabel}</span>
-        <IconChevronDown size={11} />
-      </button>
+        <button
+          type="button"
+          className="ig-filter-chip-trigger"
+          data-tooltip={dateActive ? dateLabel : undefined}
+          onClick={() => toggleMenu('date')}
+        >
+          <span className="ig-filter-chip-label">{dateLabel}</span>
+          <IconChevronDown size={11} />
+        </button>
+        {dateActive && (
+          <button
+            type="button"
+            className="ig-filter-chip-clear"
+            title="清除日期筛选"
+            aria-label="清除日期筛选"
+            onClick={(e) => {
+              e.stopPropagation();
+              clearFilter('date');
+            }}
+          >
+            <IconClose size={10} />
+          </button>
+        )}
+      </div>
 
       {/* Path Filter */}
-      <button
-        ref={pathBtnRef}
-        type="button"
-        className={`ig-filter-chip${filter.paths.length > 0 ? ' active' : ''}`}
-        onClick={() => {
-          setPathInput(filter.paths.join(', '));
-          toggleMenu('path');
-        }}
+      <div
+        ref={pathChipRef}
+        className={`ig-filter-chip${pathActive ? ' active' : ''}`}
       >
-        <span>{pathLabel}</span>
-        <IconChevronDown size={11} />
-      </button>
+        <button
+          type="button"
+          className="ig-filter-chip-trigger"
+          data-tooltip={pathActive ? pathTooltip : undefined}
+          onClick={() => {
+            setPathInput(filter.paths.join(', '));
+            toggleMenu('path');
+          }}
+        >
+          <span className="ig-filter-chip-label">{pathLabel}</span>
+          <IconChevronDown size={11} />
+        </button>
+        {pathActive && (
+          <button
+            type="button"
+            className="ig-filter-chip-clear"
+            title="清除路径筛选"
+            aria-label="清除路径筛选"
+            onClick={(e) => {
+              e.stopPropagation();
+              clearFilter('path');
+            }}
+          >
+            <IconClose size={10} />
+          </button>
+        )}
+      </div>
 
       {/* Graph Options */}
       <button
@@ -228,7 +336,7 @@ export const LogToolbar: React.FC<LogToolbarProps> = ({
       </button>
 
       {/* Branch Popover */}
-      <Popover anchorEl={branchBtnRef.current} open={openMenu === 'branch'} onClose={() => setOpenMenu(null)}>
+      <Popover anchorEl={branchChipRef.current} open={openMenu === 'branch'} onClose={() => setOpenMenu(null)}>
         <input
           className="ig-input"
           style={{ width: '100%', marginBottom: 6 }}
@@ -280,7 +388,7 @@ export const LogToolbar: React.FC<LogToolbarProps> = ({
       </Popover>
 
       {/* User Popover */}
-      <Popover anchorEl={userBtnRef.current} open={openMenu === 'user'} onClose={() => setOpenMenu(null)}>
+      <Popover anchorEl={userChipRef.current} open={openMenu === 'user'} onClose={() => setOpenMenu(null)}>
         <button
           type="button"
           className={`ig-popover-item${filter.users.length === 0 ? ' selected' : ''}`}
@@ -349,7 +457,7 @@ export const LogToolbar: React.FC<LogToolbarProps> = ({
       </Popover>
 
       {/* Date Popover */}
-      <Popover anchorEl={dateBtnRef.current} open={openMenu === 'date'} onClose={() => setOpenMenu(null)}>
+      <Popover anchorEl={dateChipRef.current} open={openMenu === 'date'} onClose={() => setOpenMenu(null)}>
         {(['all', '24h', '7d', '30d'] as const).map((preset) => (
           <button
             key={preset}
@@ -404,7 +512,7 @@ export const LogToolbar: React.FC<LogToolbarProps> = ({
       </Popover>
 
       {/* Path Popover */}
-      <Popover anchorEl={pathBtnRef.current} open={openMenu === 'path'} onClose={() => setOpenMenu(null)}>
+      <Popover anchorEl={pathChipRef.current} open={openMenu === 'path'} onClose={() => setOpenMenu(null)}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 4, width: 250 }}>
           <div style={{ fontSize: 11, color: 'var(--ig-fg-muted)' }}>
             按文件或目录路径过滤（多个路径用逗号分隔）
