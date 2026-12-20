@@ -30,6 +30,7 @@ export type UnstagedBeforeContinueChoice = 'stash' | 'stage' | 'cancel';
 export interface ContinueOperationResult {
   outcome: 'completed' | 'cancelled';
   stashedWip?: boolean;
+  stashedHash?: string;
   skippedEmpty?: boolean;
 }
 
@@ -41,6 +42,7 @@ export interface OperationCallbacks {
     files: string[],
     opLabel: string
   ) => Promise<UnstagedBeforeContinueChoice>;
+  onAutoStashed?: (stashHash: string) => Promise<void>;
   onConflictsDetected?: (conflictedFiles: string[]) => Promise<void>;
 }
 
@@ -1173,6 +1175,82 @@ export class GitOperations {
 
   /* ==================== Operation Control (Merge/Rebase/Cherry-pick/Revert) ==================== */
 
+  /**
+   * Preserves unstaged tracked changes while keeping the staged index intact
+   * (`git stash push --keep-index`), returning the created stash commit hash so it
+   * can be restored accurately after a multi-step rebase finishes or aborts.
+   */
+  async autoStashUnstagedKeepIndex(repoRoot: string): Promise<string | undefined> {
+    const beforeHash = (
+      await this.cli.exec(['rev-parse', '--verify', 'refs/stash'], {
+        cwd: repoRoot,
+        silent: true,
+        allowNonZero: true,
+      })
+    ).stdout.trim();
+
+    await this.createStash(repoRoot, {
+      message: `IDEA Git auto-stash (Rebase WIP) ${new Date().toISOString()}`,
+      includeUntracked: false,
+      keepIndex: true,
+    });
+
+    const afterHash = (
+      await this.cli.exec(['rev-parse', '--verify', 'refs/stash'], {
+        cwd: repoRoot,
+        silent: true,
+        allowNonZero: true,
+      })
+    ).stdout.trim();
+
+    return afterHash && afterHash !== beforeHash ? afterHash : undefined;
+  }
+
+  /**
+   * Restores a specific stash entry identified by its commit hash (safe even if the user
+   * created other manual stashes in the meantime).
+   */
+  async restoreStashByHash(
+    repoRoot: string,
+    stashHash: string,
+    callbacks: OperationCallbacks = {}
+  ): Promise<'restored' | 'conflict' | 'missing'> {
+    const listRes = await this.cli.exec(['stash', 'list', '--format=%gd\x1f%H'], {
+      cwd: repoRoot,
+      silent: true,
+      allowNonZero: true,
+    });
+    if (listRes.exitCode !== 0 || !listRes.stdout.trim()) {
+      return 'missing';
+    }
+
+    let targetRef: string | undefined;
+    for (const line of listRes.stdout.split(/\r?\n/)) {
+      const [ref, hash] = line.split('\x1f');
+      if (ref && hash?.trim() === stashHash) {
+        targetRef = ref.trim();
+        break;
+      }
+    }
+    if (!targetRef) {
+      return 'missing';
+    }
+
+    try {
+      await this.cli.exec(['stash', 'pop', targetRef], { cwd: repoRoot });
+      return 'restored';
+    } catch (error) {
+      const unmerged = await this.getUnmergedFiles(repoRoot);
+      if (unmerged.length > 0 || isMergeConflictError(error)) {
+        if (callbacks.onConflictsDetected) {
+          await callbacks.onConflictsDetected(unmerged);
+        }
+        return 'conflict';
+      }
+      throw error;
+    }
+  }
+
   async continueOperation(
     repoRoot: string,
     kind: 'merge' | 'rebase' | 'cherry-pick' | 'revert',
@@ -1191,26 +1269,29 @@ export class GitOperations {
     }
 
     let stashedWip = false;
+    let stashedHash: string | undefined;
     if (kind === 'rebase') {
       // Git rejects `git rebase --continue` with the misleading message
       // "You must edit all merge conflicts and then mark them as resolved using git add"
       // whenever ANY tracked file has unstaged modifications — even with 0 unmerged conflicts.
-      // Let the user explicitly choose between preserving unstaged WIP via `stash --keep-index`
-      // (IntelliJ IDEA safety model) or staging them into the current rebased commit.
+      // Match IntelliJ IDEA's seamless default: silently preserve unstaged WIP via
+      // `git stash push --keep-index` (keeping the resolved staged index intact), continue rebase,
+      // and automatically restore the stashed WIP once the entire rebase finishes or aborts.
       const working = await loadWorkingTreeStatus(this.cli, repoRoot);
       const unstagedPaths = working.unstagedFiles.map((f) => f.path);
-      if (unstagedPaths.length > 0 && callbacks.resolveUnstagedBeforeContinue) {
-        const choice = await callbacks.resolveUnstagedBeforeContinue(unstagedPaths, 'Rebase');
+      if (unstagedPaths.length > 0) {
+        const choice: UnstagedBeforeContinueChoice = callbacks.resolveUnstagedBeforeContinue
+          ? await callbacks.resolveUnstagedBeforeContinue(unstagedPaths, 'Rebase')
+          : 'stash';
         if (choice === 'cancel') {
           return { outcome: 'cancelled' };
         }
         if (choice === 'stash') {
-          await this.createStash(repoRoot, {
-            message: `IDEA Git rebase WIP ${new Date().toISOString()}`,
-            includeUntracked: false,
-            keepIndex: true,
-          });
-          stashedWip = true;
+          stashedHash = await this.autoStashUnstagedKeepIndex(repoRoot);
+          stashedWip = Boolean(stashedHash);
+          if (stashedHash && callbacks.onAutoStashed) {
+            await callbacks.onAutoStashed(stashedHash);
+          }
         } else {
           await this.stageFiles(repoRoot, unstagedPaths);
         }
@@ -1228,7 +1309,7 @@ export class GitOperations {
       } else {
         await this.cli.exec(['revert', '--continue'], { cwd: repoRoot, env });
       }
-      return { outcome: 'completed', stashedWip };
+      return { outcome: 'completed', stashedWip, stashedHash };
     } catch (error) {
       // Match IntelliJ IDEA GitRebaseProcess: if resolving conflicts made the rebased commit empty,
       // automatically run `git rebase --skip` instead of failing.
@@ -1237,7 +1318,7 @@ export class GitOperations {
         if (stillUnmerged.length === 0) {
           try {
             await this.cli.exec(['rebase', '--skip'], { cwd: repoRoot, env });
-            return { outcome: 'completed', stashedWip, skippedEmpty: true };
+            return { outcome: 'completed', stashedWip, stashedHash, skippedEmpty: true };
           } catch (skipErr) {
             const skipUnmerged = await this.getUnmergedFiles(repoRoot);
             if ((skipUnmerged.length > 0 || isMergeConflictError(skipErr)) && callbacks.onConflictsDetected) {
@@ -1251,6 +1332,10 @@ export class GitOperations {
       const nextUnmerged = await this.getUnmergedFiles(repoRoot);
       if ((nextUnmerged.length > 0 || isMergeConflictError(error)) && callbacks.onConflictsDetected) {
         await callbacks.onConflictsDetected(nextUnmerged);
+      }
+      if (stashedHash && error instanceof GitCommandError) {
+        // Surface stash hash on error object so callers can still track & restore it later
+        (error as GitCommandError & { stashedHash?: string }).stashedHash = stashedHash;
       }
       throw error;
     }

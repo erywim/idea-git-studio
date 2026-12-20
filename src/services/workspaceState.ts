@@ -10,6 +10,7 @@ const FILE_CHANGELIST_MAP_KEY = 'ideaGit.fileChangelistMapByRepo';
 const COMMIT_HISTORY_KEY = 'ideaGit.commitHistoryByRepo';
 const COMMIT_MODE_KEY = 'ideaGit.commitModeByRepo';
 const UI_PREFS_KEY = 'ideaGit.uiPrefs';
+const REBASE_AUTO_STASH_KEY = 'ideaGit.rebaseAutoStashByRepo';
 
 const RECENT_LIMIT = 12;
 const COMMIT_HISTORY_LIMIT = 30;
@@ -160,5 +161,22 @@ export class WorkspaceStateService {
     }
     map[repoId] = repoMap;
     await this.state.update(FILE_CHANGELIST_MAP_KEY, map);
+  }
+
+  /* ==================== Rebase Auto-Stash Tracking ==================== */
+
+  getRebaseAutoStashHash(repoId: string): string | undefined {
+    const map = this.state.get<Record<string, string>>(REBASE_AUTO_STASH_KEY, {});
+    return map[repoId];
+  }
+
+  async setRebaseAutoStashHash(repoId: string, hash: string | undefined): Promise<void> {
+    const map = { ...this.state.get<Record<string, string>>(REBASE_AUTO_STASH_KEY, {}) };
+    if (hash) {
+      map[repoId] = hash;
+    } else {
+      delete map[repoId];
+    }
+    await this.state.update(REBASE_AUTO_STASH_KEY, map);
   }
 }

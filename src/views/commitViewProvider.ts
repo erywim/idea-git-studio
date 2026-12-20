@@ -22,7 +22,10 @@ export interface CommitViewHostHooks {
   onMutated: () => Promise<void>;
   onBecomeVisible?: () => void;
   buildOpCallbacks: (repoRoot: string) => OperationCallbacks;
-  onStashedWipRestorable?: (repoRoot: string, opLabel: string) => void;
+  restorePendingRebaseAutoStash?: (
+    repoId: string,
+    repoRoot: string
+  ) => Promise<'restored' | 'conflict' | 'none'>;
 }
 
 export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Disposable {
@@ -431,24 +434,45 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
               opState.kind,
               this.hooks.buildOpCallbacks(repo.rootPath)
             );
-            await this.hooks.onMutated();
             if (res.outcome === 'completed') {
               const afterSnap = await this.repoManager.loadSnapshot(repo.id, [], []);
-              if (res.stashedWip && !afterSnap?.repo.operationState) {
-                this.hooks.onStashedWipRestorable?.(repo.rootPath, opState.label);
+              let restoredStatus: 'restored' | 'conflict' | 'none' = 'none';
+              if (!afterSnap?.repo.operationState) {
+                restoredStatus =
+                  (await this.hooks.restorePendingRebaseAutoStash?.(repo.id, repo.rootPath)) ??
+                  'none';
               }
+              await this.hooks.onMutated();
+              const baseMsg = res.skippedEmpty
+                ? `已自动跳过空提交并完成 ${opState.label}`
+                : `已完成 ${opState.label}`;
               this.post({
                 type: 'toast',
-                level: 'info',
-                message: res.skippedEmpty
-                  ? `已自动跳过空提交并完成 ${opState.label}。`
-                  : `已继续完成 ${opState.label}。`,
+                level: restoredStatus === 'conflict' ? 'warning' : 'info',
+                message:
+                  restoredStatus === 'restored'
+                    ? `${baseMsg}，并已自动恢复本地未暂存修改。`
+                    : restoredStatus === 'conflict'
+                      ? `${baseMsg}，恢复临时储藏的本地修改时发生冲突，请解决冲突。`
+                      : `${baseMsg}。`,
               });
+            } else {
+              await this.hooks.onMutated();
             }
           } else if (opState && msg.action === 'abort') {
             await this.ops.abortOperation(repo.rootPath, opState.kind);
             this.mergeManager.closeIfRepo(repo.id);
+            const restoredStatus =
+              (await this.hooks.restorePendingRebaseAutoStash?.(repo.id, repo.rootPath)) ?? 'none';
             await this.hooks.onMutated();
+            this.post({
+              type: 'toast',
+              level: 'info',
+              message:
+                restoredStatus === 'restored'
+                  ? `已中止 ${opState.label}，并已恢复之前自动储藏的本地修改。`
+                  : `已中止 ${opState.label}。`,
+            });
           }
           break;
         }

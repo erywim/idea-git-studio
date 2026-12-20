@@ -436,20 +436,23 @@ describe('Edge Cases: Empty Repo, Detached HEAD, Binary Diff, Single-Hunk Revert
     });
     assert.notEqual(trackedCheck.exitCode, 0);
 
-    // 2. Test 'stash' path (IDEA safety model: keeps resolved staged file in commit, stashes unrelated WIP!)
-    const stashRepo = await setupConflictedRebase('rebase-unstaged-stash');
+    // 2. Test default zero-prompt IDEA behavior: silently auto-stashes WIP with --keep-index,
+    //    continues rebase with NO modal prompt, and restores exact WIP by hash once rebase finishes!
+    const stashRepo = await setupConflictedRebase('rebase-unstaged-auto-stash');
     await fs.writeFile(path.join(stashRepo, 'helper.txt'), 'unrelated-wip\n', 'utf8');
 
-    const stashedRes = await ops.continueOperation(stashRepo, 'rebase', {
-      resolveUnstagedBeforeContinue: async (files) => {
-        assert.deepEqual(files, ['helper.txt']);
-        return 'stash';
+    let savedStashHash: string | undefined;
+    const autoStashedRes = await ops.continueOperation(stashRepo, 'rebase', {
+      onAutoStashed: async (hash) => {
+        savedStashHash = hash;
       },
     });
-    assert.equal(stashedRes.outcome, 'completed');
-    assert.equal(stashedRes.stashedWip, true);
+    assert.equal(autoStashedRes.outcome, 'completed');
+    assert.equal(autoStashedRes.stashedWip, true);
+    assert.ok(savedStashHash);
+    assert.equal(autoStashedRes.stashedHash, savedStashHash);
 
-    const afterStashSnap = await loadRefsSnapshot(cli, 'rebase-unstaged-stash', stashRepo, [], []);
+    const afterStashSnap = await loadRefsSnapshot(cli, 'rebase-unstaged-auto-stash', stashRepo, [], []);
     assert.equal(afterStashSnap.repo.operationState, undefined);
     assert.equal(afterStashSnap.repo.headBranch, 'main');
     // Committed HEAD must NOT contain the unrelated WIP edit
@@ -461,8 +464,9 @@ describe('Edge Cases: Empty Repo, Detached HEAD, Binary Diff, Single-Hunk Revert
       (await cli.exec(['show', 'HEAD:shared.txt'], { cwd: stashRepo })).stdout,
       'merged\n'
     );
-    // Popping stash restores the unrelated WIP cleanly!
-    await ops.applyStash(stashRepo, 0, true);
+    // Restoring by exact stash hash brings the unrelated WIP cleanly back!
+    const restored = await ops.restoreStashByHash(stashRepo, savedStashHash!);
+    assert.equal(restored, 'restored');
     assert.equal(await fs.readFile(path.join(stashRepo, 'helper.txt'), 'utf8'), 'unrelated-wip\n');
   });
 });

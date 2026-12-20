@@ -3,7 +3,7 @@ import path from 'node:path';
 import * as vscode from 'vscode';
 import { getGitErrorMessage, GitCli } from '../git/cli';
 import { loadThreeWayMergeFile } from '../git/details';
-import { GitOperations, type UnstagedBeforeContinueChoice } from '../git/operations';
+import { GitOperations } from '../git/operations';
 import { RepoManager } from '../git/repoManager';
 import type {
   ExtToMergeEditorMessage,
@@ -31,11 +31,10 @@ export class MergePanelManager implements vscode.Disposable {
     private readonly repoManager: RepoManager,
     private readonly stateService: WorkspaceStateService,
     private readonly onResolved: () => Promise<void>,
-    private readonly resolveUnstagedBeforeContinue?: (
-      files: string[],
-      opLabel: string
-    ) => Promise<UnstagedBeforeContinueChoice>,
-    private readonly onStashedWipRestorable?: (repoRoot: string, opLabel: string) => void
+    private readonly restorePendingRebaseAutoStash?: (
+      repoId: string,
+      repoRoot: string
+    ) => Promise<'restored' | 'conflict' | 'none'>
   ) {}
 
   async openMergeForRepo(repoId?: string, initialFile?: string): Promise<void> {
@@ -209,20 +208,28 @@ export class MergePanelManager implements vscode.Disposable {
         }
         try {
           const res = await this.ops.continueOperation(repoRoot, opState.kind, {
-            resolveUnstagedBeforeContinue: this.resolveUnstagedBeforeContinue,
+            onAutoStashed: async (stashHash) => {
+              await this.stateService.setRebaseAutoStashHash(repoId, stashHash);
+            },
           });
-          await this.onResolved();
           if (res.outcome === 'completed') {
             const afterSnap = await this.repoManager.loadSnapshot(repoId, [], []);
-            if (res.stashedWip && !afterSnap?.repo.operationState) {
-              this.onStashedWipRestorable?.(repoRoot, opState.label);
-            } else {
-              vscode.window.showInformationMessage(
-                res.skippedEmpty
-                  ? `已自动跳过空提交并完成 ${opState.label}。`
-                  : `已完成 ${opState.label}。`
-              );
+            let restoredStatus: 'restored' | 'conflict' | 'none' = 'none';
+            if (!afterSnap?.repo.operationState) {
+              restoredStatus =
+                (await this.restorePendingRebaseAutoStash?.(repoId, repoRoot)) ?? 'none';
             }
+            await this.onResolved();
+            const baseMsg = res.skippedEmpty
+              ? `已自动跳过空提交并完成 ${opState.label}`
+              : `已完成 ${opState.label}`;
+            if (restoredStatus === 'restored') {
+              vscode.window.showInformationMessage(`${baseMsg}，并已自动恢复本地未暂存修改。`);
+            } else if (restoredStatus === 'none') {
+              vscode.window.showInformationMessage(`${baseMsg}。`);
+            }
+          } else {
+            await this.onResolved();
           }
         } catch (err) {
           await this.onResolved();

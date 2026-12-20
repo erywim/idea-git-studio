@@ -889,11 +889,11 @@ export const CommitPanelApp: React.FC = () => {
                           className="ig-section-warn-pill"
                           title={
                             isEn
-                              ? 'Git requires unstaged tracked files to be stashed or staged before rebase --continue'
-                              : '存在未暂存修改时 Git 会阻止继续 Rebase，可先储藏 (Stash) 或暂存'
+                              ? 'Will be automatically stashed on continue and restored once rebase finishes (stage them first if they belong to the current commit)'
+                              : '点击继续时会自动临时储藏并在 Rebase 完成后恢复（若属于当前提交请先点暂存）'
                           }
                         >
-                          {isEn ? 'blocks continue' : '阻拦继续'}
+                          {isEn ? 'auto-stash' : '自动储藏'}
                         </span>
                       )}
                       {status.unstagedFiles.length > 0 && (
