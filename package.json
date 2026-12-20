@@ -5,6 +5,18 @@
   "version": "1.0.0",
   "publisher": "erywim",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/erywim/ideaGitForVSCode.git"
+  },
+  "homepage": "https://github.com/erywim/ideaGitForVSCode#readme",
+  "bugs": {
+    "url": "https://github.com/erywim/ideaGitForVSCode/issues"
+  },
+  "galleryBanner": {
+    "color": "#1E1F22",
+    "theme": "dark"
+  },
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -380,7 +392,8 @@
     "test:unit": "node --test --import tsx test/unit/*.test.ts",
     "test:integration": "node --test --import tsx test/integration/*.test.ts",
     "test": "npm run test:unit && npm run test:integration",
-    "package": "npm run build && npx -y @vscode/vsce package --allow-missing-repository"
+    "package": "npm run build && npx -y @vscode/vsce package",
+    "publish": "npm run build && npx -y @vscode/vsce publish"
   },
   "dependencies": {
     "react": "^19.0.0",
