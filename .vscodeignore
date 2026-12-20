@@ -2,6 +2,8 @@
 .vscode-test/**
 .idea/**
 .git/**
+.github/**
+scripts/**
 src/**
 webview/**
 test/**

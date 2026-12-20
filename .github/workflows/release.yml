@@ -1,0 +1,96 @@
+name: Release & Publish Extension
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      publish_vsce:
+        description: 'Publish to VS Code Marketplace'
+        type: boolean
+        default: true
+      publish_ovsx:
+        description: 'Publish to Open VSX Registry'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run tests
+        run: npm test
+
+      - name: Read package metadata
+        id: meta
+        run: |
+          NAME=$(node -p "require('./package.json').name")
+          VERSION=$(node -p "require('./package.json').version")
+          echo "name=${NAME}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "vsix=${NAME}-${VERSION}.vsix" >> "$GITHUB_OUTPUT"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            EXPECTED_TAG="v${VERSION}"
+            if [[ "${GITHUB_REF_NAME}" != "${EXPECTED_TAG}" ]]; then
+              echo "Tag ${GITHUB_REF_NAME} does not match package.json version ${VERSION} (expected ${EXPECTED_TAG})." >&2
+              exit 1
+            fi
+          fi
+
+      - name: Package VSIX
+        run: npm run package
+
+      - name: Publish to VS Code Marketplace
+        if: ${{ github.event_name == 'push' || inputs.publish_vsce }}
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: |
+          if [[ -z "${VSCE_PAT}" ]]; then
+            echo "Skipping VS Code Marketplace publish: VSCE_PAT secret is not configured."
+            exit 0
+          fi
+          node scripts/publish.mjs vsce --reuse-vsix --skip-duplicate
+
+      - name: Publish to Open VSX Registry
+        if: ${{ github.event_name == 'push' || inputs.publish_ovsx }}
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: |
+          if [[ -z "${OVSX_PAT}" ]]; then
+            echo "Skipping Open VSX publish: OVSX_PAT secret is not configured."
+            exit 0
+          fi
+          node scripts/publish.mjs ovsx --reuse-vsix --skip-duplicate
+
+      - name: Create or update GitHub Release
+        if: ${{ github.ref_type == 'tag' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VSIX_FILE: ${{ steps.meta.outputs.vsix }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          if gh release view "${TAG_NAME}" >/dev/null 2>&1; then
+            gh release upload "${TAG_NAME}" "${VSIX_FILE}" --clobber
+          else
+            gh release create "${TAG_NAME}" "${VSIX_FILE}" --title "${TAG_NAME}" --generate-notes
+          fi

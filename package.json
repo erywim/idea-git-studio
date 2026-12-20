@@ -398,7 +398,10 @@
     "test:integration": "node --test --import tsx test/integration/*.test.ts",
     "test": "npm run test:unit && npm run test:integration",
     "package": "npm run build && npx -y @vscode/vsce package",
-    "publish": "npm run build && npx -y @vscode/vsce publish"
+    "publish": "npm run build && npx -y @vscode/vsce publish",
+    "publish:vsce": "node scripts/publish.mjs vsce",
+    "publish:ovsx": "node scripts/publish.mjs ovsx",
+    "publish:all": "node scripts/publish.mjs all"
   },
   "dependencies": {
     "react": "^19.0.0",
