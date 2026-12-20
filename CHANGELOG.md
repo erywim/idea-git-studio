@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.3
+
+- Update Marketplace display name to **IDEA Git UI**.
+
 ## 1.0.2
 
 - Sync Marketplace listing metadata, keywords, description, and README with universal JetBrains IDE branding (IntelliJ IDEA, WebStorm, PyCharm, GoLand, CLion, Android Studio).

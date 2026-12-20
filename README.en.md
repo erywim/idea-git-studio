@@ -2,7 +2,7 @@
 
 <img src="media/demo/logo.png" alt="IDEA Git Logo" width="92" height="92" />
 
-# IDEA Git for VS Code
+# IDEA Git UI
 
 **Bring the Classic JetBrains IDE Git Workflow to VS Code**
 
@@ -45,7 +45,7 @@ If you love the effortless Git workflow in **IntelliJ IDEA, WebStorm, PyCharm, G
 
 ### 1. Install
 
-- **VS Code Marketplace (Recommended)**: Search for **`IDEA Git`** (or `erywim.idea-git-for-vscode`) in the Extensions view and click **Install**.
+- **VS Code Marketplace (Recommended)**: Search for **`IDEA Git UI`** (or `erywim.idea-git-for-vscode`) in the Extensions view and click **Install**.
 - **CLI**:
   ```bash
   code --install-extension erywim.idea-git-for-vscode

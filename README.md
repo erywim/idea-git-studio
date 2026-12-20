@@ -2,7 +2,7 @@
 
 <img src="media/demo/logo.png" alt="IDEA Git Logo" width="92" height="92" />
 
-# IDEA Git for VS Code
+# IDEA Git UI
 
 **把 JetBrains 全系列 IDE 经典的 Git 工作流带入 VS Code**
 
@@ -45,7 +45,7 @@
 
 ### 1. 安装插件
 
-- **扩展市场安装（推荐）**：在 VS Code 扩展面板搜索 **`IDEA Git`**（或 `erywim.idea-git-for-vscode`）点击安装。
+- **扩展市场安装（推荐）**：在 VS Code 扩展面板搜索 **`IDEA Git UI`**（或 `erywim.idea-git-for-vscode`）点击安装。
 - **命令行安装**：
   ```bash
   code --install-extension erywim.idea-git-for-vscode
