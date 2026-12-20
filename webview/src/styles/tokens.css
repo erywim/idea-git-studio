@@ -5,6 +5,7 @@
   --ig-surface: var(--vscode-sideBar-background, #2b2d30);
   --ig-editor-bg: var(--vscode-editor-background, #1e1f22);
   --ig-fg: var(--vscode-foreground, #bcbec4);
+  --ig-fg-strong: var(--vscode-foreground, #e4e6eb);
   --ig-fg-muted: var(--vscode-descriptionForeground, #868a91);
   --ig-fg-subtle: var(--vscode-disabledForeground, #6f737a);
   --ig-border: var(--vscode-panel-border, rgba(128, 128, 128, 0.25));
@@ -46,11 +47,27 @@
 
   /* IDEA 2025 Semantic Git File Colors (Dark defaults) */
   --ig-status-added: #6aab73;
-  --ig-status-modified: #6897bb;
+  --ig-status-modified: #6aa4e8;
   --ig-status-deleted: #858991;
   --ig-status-renamed: #b085d1;
   --ig-status-untracked: #d1675a;
   --ig-status-conflict: #f75464;
+
+  /* Commit Sidebar Accents & Controls (Dark defaults) */
+  --ig-sidebar-bg: var(--vscode-sideBar-background, #1e1f22);
+  --ig-link: #4b8bff;
+  --ig-toolbar-pull: #548af7;
+  --ig-toolbar-push: #57a65c;
+  --ig-checkbox-bg: rgba(255, 255, 255, 0.03);
+  --ig-checkbox-border: #5a5e66;
+  --ig-checkbox-hover: #818691;
+  --ig-op-banner-bg: #253328;
+  --ig-op-banner-border: rgba(106, 171, 115, 0.32);
+  --ig-op-banner-fg: #dfece1;
+  --ig-op-continue-bg: #4a8d57;
+  --ig-op-continue-hover: #559f63;
+  --ig-op-abort-bg: #c85656;
+  --ig-op-abort-hover: #d86464;
 
   /* IDEA Ref Chips */
   --ig-ref-head: #e5b567;
@@ -91,6 +108,22 @@
 
 body.vscode-light {
   color-scheme: light;
+  --ig-bg: var(--vscode-panel-background, var(--vscode-editor-background, #ffffff));
+  --ig-surface: var(--vscode-sideBar-background, #f3f4f6);
+  --ig-fg: var(--vscode-foreground, #2c313a);
+  --ig-fg-strong: var(--vscode-foreground, #1a1e24);
+  --ig-fg-muted: var(--vscode-descriptionForeground, #656d76);
+  --ig-fg-subtle: var(--vscode-disabledForeground, #8c959f);
+  --ig-hover: var(--vscode-list-hoverBackground, rgba(0, 0, 0, 0.05));
+  --ig-input-bg: var(--vscode-input-background, #ffffff);
+  --ig-input-fg: var(--vscode-input-foreground, #1f2328);
+  --ig-input-border: var(--vscode-input-border, rgba(0, 0, 0, 0.2));
+  --ig-btn-sec-bg: var(--vscode-button-secondaryBackground, rgba(0, 0, 0, 0.06));
+  --ig-btn-sec-hover: var(--vscode-button-secondaryHoverBackground, rgba(0, 0, 0, 0.11));
+  --ig-btn-sec-fg: var(--vscode-button-secondaryForeground, #1f2328);
+  --ig-menu-bg: var(--vscode-menu-background, #ffffff);
+  --ig-menu-fg: var(--vscode-menu-foreground, #1f2328);
+  --ig-menu-border: var(--vscode-menu-border, rgba(0, 0, 0, 0.15));
   --ig-border-subtle: rgba(0, 0, 0, 0.08);
   --ig-status-added: #067d17;
   --ig-status-modified: #0033b3;
@@ -98,6 +131,21 @@ body.vscode-light {
   --ig-status-renamed: #871094;
   --ig-status-untracked: #b5200d;
   --ig-status-conflict: #d1242f;
+
+  --ig-sidebar-bg: var(--vscode-sideBar-background, #f7f8fa);
+  --ig-link: #175cd3;
+  --ig-toolbar-pull: #2563eb;
+  --ig-toolbar-push: #1f883d;
+  --ig-checkbox-bg: #ffffff;
+  --ig-checkbox-border: #adb3bc;
+  --ig-checkbox-hover: #7c8490;
+  --ig-op-banner-bg: #e7f4ea;
+  --ig-op-banner-border: #b8dfc0;
+  --ig-op-banner-fg: #243829;
+  --ig-op-continue-bg: #468a53;
+  --ig-op-continue-hover: #3b7847;
+  --ig-op-abort-bg: #c95252;
+  --ig-op-abort-hover: #b64444;
 
   --ig-ref-head: #c27d0e;
   --ig-ref-local: #2e7d32;

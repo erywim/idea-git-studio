@@ -134,6 +134,15 @@ async function exists(p: string): Promise<boolean> {
   }
 }
 
+async function readTrimmed(p: string): Promise<string | undefined> {
+  try {
+    const val = (await fs.readFile(p, 'utf8')).trim();
+    return val || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function detectOperationState(
   cli: GitCli,
   repoRoot: string,
@@ -149,10 +158,28 @@ export async function detectOperationState(
 
   let kind: RepoOperationState['kind'] | undefined;
   let label = '';
+  let branch: string | undefined;
+  let step: number | undefined;
+  let totalSteps: number | undefined;
 
   if (isRebaseMerge || isRebaseApply) {
     kind = 'rebase';
     label = 'Rebase';
+    const rebaseDir = path.join(gitDir, isRebaseMerge ? 'rebase-merge' : 'rebase-apply');
+    const [headName, stepRaw, totalRaw] = await Promise.all([
+      readTrimmed(path.join(rebaseDir, 'head-name')),
+      readTrimmed(path.join(rebaseDir, isRebaseMerge ? 'msgnum' : 'next')),
+      readTrimmed(path.join(rebaseDir, isRebaseMerge ? 'end' : 'last')),
+    ]);
+    if (headName) {
+      branch = headName.replace(/^refs\/heads\//, '');
+    }
+    const parsedStep = stepRaw ? Number(stepRaw) : NaN;
+    const parsedTotal = totalRaw ? Number(totalRaw) : NaN;
+    if (Number.isFinite(parsedStep) && Number.isFinite(parsedTotal) && parsedTotal > 0) {
+      step = parsedStep;
+      totalSteps = parsedTotal;
+    }
   } else if (isMerge) {
     kind = 'merge';
     label = 'Merge';
@@ -178,7 +205,7 @@ export async function detectOperationState(
     .map((l) => l.trim())
     .filter(Boolean).length;
 
-  return { kind, label, conflictedCount };
+  return { kind, label, conflictedCount, branch, step, totalSteps };
 }
 
 export async function loadRefsSnapshot(

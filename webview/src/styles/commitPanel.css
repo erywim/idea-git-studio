@@ -1,4 +1,4 @@
-/* IntelliJ IDEA 2025.3 Commit Tool Window Styles */
+/* JetBrains New UI Commit Sidebar Styles */
 
 .ig-commit-shell {
   display: flex;
@@ -6,92 +6,343 @@
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: var(--ig-surface);
+  background: var(--ig-sidebar-bg);
 }
 
+/* Segmented Pill Top Tabs: Commit | Shelf | Stash */
 .ig-commit-tabs {
   display: flex;
   align-items: center;
-  height: 30px;
-  padding: 0 6px;
-  gap: 2px;
-  border-bottom: 1px solid var(--ig-border);
-  background: var(--ig-bg);
+  padding: 8px 10px 7px;
+  gap: 4px;
+  background: transparent;
   flex-shrink: 0;
 }
 
+.ig-commit-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 6px;
+  border: 1.5px solid transparent;
+  background: transparent;
+  color: var(--ig-fg-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  font-family: var(--ig-font-ui);
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 90ms ease, color 90ms ease, border-color 90ms ease;
+}
+
+.ig-commit-tab:hover {
+  color: var(--ig-fg);
+  background: var(--ig-hover);
+}
+
+.ig-commit-tab.active {
+  color: var(--ig-fg-strong);
+  background: rgba(255, 255, 255, 0.04);
+  border-color: var(--ig-focus);
+}
+
+body.vscode-light .ig-commit-tab.active {
+  background: rgba(0, 0, 0, 0.03);
+}
+
+.ig-commit-tab-badge {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--ig-fg-muted);
+}
+
+/* Compact Operation Banner (Rebase / Merge / Cherry-pick) */
+.ig-commit-op-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 6px 6px;
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: var(--ig-op-banner-bg);
+  border: 1px solid var(--ig-op-banner-border);
+  color: var(--ig-op-banner-fg);
+  flex-shrink: 0;
+}
+
+.ig-commit-op-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ig-commit-op-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ig-op-sq-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  color: #ffffff;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 90ms ease, opacity 90ms ease;
+}
+
+.ig-op-sq-btn.continue {
+  background: var(--ig-op-continue-bg);
+}
+
+.ig-op-sq-btn.continue:hover:not(:disabled) {
+  background: var(--ig-op-continue-hover);
+}
+
+.ig-op-sq-btn.continue:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ig-op-sq-btn.abort {
+  background: var(--ig-op-abort-bg);
+}
+
+.ig-op-sq-btn.abort:hover {
+  background: var(--ig-op-abort-hover);
+}
+
+/* Compact Icon Action Toolbar */
 .ig-commit-toolbar {
   display: flex;
   align-items: center;
-  gap: 2px;
-  height: 28px;
-  padding: 0 6px;
-  border-bottom: 1px solid var(--ig-border);
+  gap: 3px;
+  height: 34px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--ig-border-subtle);
   flex-shrink: 0;
   overflow-x: auto;
+}
+
+.ig-commit-toolbar .ig-icon-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 5px;
+  color: var(--ig-fg-muted);
+}
+
+.ig-commit-toolbar .ig-icon-btn:hover:not(:disabled) {
+  color: var(--ig-fg);
+  background: var(--ig-hover);
+}
+
+.ig-commit-toolbar .ig-icon-btn.ig-pull-btn {
+  color: var(--ig-toolbar-pull);
+}
+
+.ig-commit-toolbar .ig-icon-btn.ig-push-btn {
+  color: var(--ig-toolbar-push);
+}
+
+.ig-commit-toolbar .ig-icon-btn.active {
+  background: rgba(53, 116, 240, 0.2);
+  color: var(--ig-focus);
+}
+
+/* Tree Container & Section Headers */
+.ig-commit-tree-scroll {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+  padding: 3px 0 8px;
+}
+
+.ig-section-block {
+  margin-bottom: 2px;
+}
+
+.ig-section-block.conflict-block {
+  border-bottom: 1px solid var(--ig-border-subtle);
+  padding-bottom: 4px;
+  margin-bottom: 4px;
 }
 
 .ig-section-header {
   display: flex;
   align-items: center;
-  gap: 5px;
-  height: 24px;
-  padding: 0 8px 0 4px;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px 0 10px;
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--ig-fg-strong);
   cursor: pointer;
   user-select: none;
-  background: rgba(128, 128, 128, 0.06);
-  border-bottom: 1px solid var(--ig-border-subtle);
+  background: transparent;
+  transition: background-color 80ms ease;
 }
 
 .ig-section-header:hover {
   background: var(--ig-hover);
 }
 
-.ig-section-header.conflict {
-  color: var(--ig-status-conflict);
-  background: rgba(247, 84, 100, 0.1);
+.ig-section-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  color: var(--ig-fg-muted);
+  flex-shrink: 0;
+}
+
+.ig-section-title {
+  text-transform: uppercase;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ig-section-title.inactive-cl {
+  font-weight: 500;
+  color: var(--ig-fg);
 }
 
 .ig-section-count {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--ig-fg-muted);
   font-weight: 400;
+  letter-spacing: 0;
+  flex-shrink: 0;
+}
+
+.ig-section-link {
+  border: none;
+  background: transparent;
+  padding: 0 2px;
+  margin-left: 4px;
+  color: var(--ig-link);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-family: var(--ig-font-ui);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ig-section-link:hover {
+  opacity: 0.84;
 }
 
 .ig-section-actions {
   margin-left: auto;
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
 }
 
+/* Commit Sidebar FileTree Variant */
+.ig-file-tree-commit {
+  padding: 0;
+}
+
+.ig-file-tree-commit .ig-tree-row {
+  height: 27px;
+  padding-right: 12px;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.ig-file-tree-commit .ig-tree-folder-name {
+  color: var(--ig-fg-strong);
+  font-weight: 400;
+}
+
+.ig-file-tree-commit .ig-tree-folder-count {
+  font-size: 11.5px;
+  color: var(--ig-fg-muted);
+  margin-left: 4px;
+}
+
+.ig-file-tree-commit .ig-tree-row-actions {
+  opacity: 0;
+  transition: opacity 90ms ease;
+}
+
+.ig-file-tree-commit .ig-tree-row:hover .ig-tree-row-actions,
+.ig-file-tree-commit .ig-tree-row.selected .ig-tree-row-actions {
+  opacity: 1;
+}
+
+/* Popover View Options Menu */
+.ig-popover-section-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ig-fg-muted);
+  padding: 4px 8px 2px;
+}
+
+.ig-popover-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--ig-focus);
+}
+
+/* Bottom Commit Composer */
 .ig-commit-composer {
   display: flex;
   flex-direction: column;
-  border-top: 1px solid var(--ig-border);
-  background: var(--ig-bg);
+  border-top: 1px solid var(--ig-border-subtle);
+  background: var(--ig-sidebar-bg);
   flex-shrink: 0;
 }
 
 .ig-composer-opts {
   display: flex;
   align-items: center;
-  gap: 10px;
-  height: 28px;
-  padding: 0 8px;
+  gap: 12px;
+  height: 30px;
+  padding: 0 10px;
   border-bottom: 1px solid var(--ig-border-subtle);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ig-fg-muted);
 }
 
 .ig-composer-opts label {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   cursor: pointer;
   user-select: none;
+}
+
+.ig-composer-opts label:hover {
+  color: var(--ig-fg);
 }
 
 .ig-composer-textarea {
@@ -105,7 +356,7 @@
   background: var(--ig-input-bg);
   color: var(--ig-input-fg);
   font-family: var(--ig-font-ui);
-  font-size: 12px;
+  font-size: 12.5px;
   line-height: 1.45;
 }
 
@@ -113,22 +364,28 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 7px 8px;
+  padding: 8px 10px;
   border-top: 1px solid var(--ig-border-subtle);
+}
+
+.ig-composer-actions .ig-btn {
+  height: 28px;
+  border-radius: 6px;
+  font-weight: 500;
 }
 
 /* Stash & Shelf Cards */
 .ig-stash-card {
   border-bottom: 1px solid var(--ig-border-subtle);
-  padding: 6px 8px;
+  padding: 8px 10px;
 }
 
 .ig-stash-card-head {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   cursor: pointer;
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 .ig-stash-card-meta {
@@ -136,33 +393,35 @@
   align-items: center;
   gap: 6px;
   margin-top: 3px;
-  padding-left: 19px;
-  font-size: 11px;
+  padding-left: 20px;
+  font-size: 11.5px;
   color: var(--ig-fg-muted);
 }
 
 .ig-stash-card-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
-  margin-top: 6px;
-  padding-left: 19px;
+  gap: 5px;
+  margin-top: 7px;
+  padding-left: 20px;
   flex-wrap: wrap;
 }
 
 .ig-mini-btn {
-  height: 20px;
-  padding: 0 6px;
-  border-radius: 3px;
+  height: 21px;
+  padding: 0 7px;
+  border-radius: 4px;
   border: 1px solid var(--ig-border);
   background: var(--ig-btn-sec-bg);
   color: var(--ig-fg);
   font-size: 11px;
   cursor: pointer;
 }
+
 .ig-mini-btn:hover {
   background: var(--ig-btn-sec-hover);
 }
+
 .ig-mini-btn.danger {
   color: var(--ig-status-conflict);
 }

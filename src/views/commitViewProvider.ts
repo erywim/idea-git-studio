@@ -267,6 +267,14 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
           await this.refreshAll();
           break;
         }
+        case 'pull': {
+          await vscode.commands.executeCommand('ideaGit.pull');
+          break;
+        }
+        case 'push': {
+          await vscode.commands.executeCommand('ideaGit.push');
+          break;
+        }
         case 'setViewMode': {
           if (!repo) {
             return;

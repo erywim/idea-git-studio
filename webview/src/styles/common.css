@@ -13,6 +13,54 @@ input[type='checkbox'] {
   cursor: pointer;
 }
 
+/* JetBrains New UI Rounded Checkbox */
+input[type='checkbox'].ig-checkbox {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+  border: 1.5px solid var(--ig-checkbox-border, #5a5e66);
+  background: var(--ig-checkbox-bg, rgba(255, 255, 255, 0.03));
+  display: inline-grid;
+  place-content: center;
+  position: relative;
+  transition: border-color 90ms ease, background-color 90ms ease;
+}
+
+input[type='checkbox'].ig-checkbox:hover:not(:disabled) {
+  border-color: var(--ig-checkbox-hover, #818691);
+}
+
+input[type='checkbox'].ig-checkbox:checked,
+input[type='checkbox'].ig-checkbox:indeterminate {
+  border-color: var(--ig-focus, #3574f0);
+  background: var(--ig-focus, #3574f0);
+}
+
+input[type='checkbox'].ig-checkbox:checked::after {
+  content: '';
+  width: 9px;
+  height: 9px;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: contain;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M2 6.3L4.7 9L10 3.2' stroke='%23ffffff' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+input[type='checkbox'].ig-checkbox:indeterminate::after {
+  content: '';
+  width: 8px;
+  height: 2px;
+  border-radius: 1px;
+  background: #ffffff;
+}
+
+input[type='checkbox'].ig-checkbox:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
 /* Instant IDEA Hover Tooltip */
 .ig-tooltip {
   position: fixed;
@@ -428,10 +476,15 @@ input[type='checkbox'] {
   background: var(--ig-hover);
 }
 
+.ig-tree-row.selected .ig-tree-name,
+.ig-tree-row.selected .ig-tree-status-badge {
+  color: var(--ig-selection-fg);
+}
+
 .ig-tree-row.selected .ig-tree-dir-hint,
 .ig-tree-row.selected .ig-tree-stat {
   color: var(--ig-selection-fg);
-  opacity: 0.82;
+  opacity: 0.86;
 }
 
 .ig-tree-chevron {
@@ -461,10 +514,28 @@ input[type='checkbox'] {
 .ig-tree-stat {
   margin-left: auto;
   display: inline-flex;
-  gap: 4px;
+  align-items: center;
+  gap: 5px;
   font-family: var(--ig-font-mono);
   font-size: 11px;
   flex-shrink: 0;
+  padding-left: 6px;
+}
+
+.ig-tree-status-badge {
+  font-family: var(--ig-font-ui);
+  font-size: 11px;
+  font-weight: 600;
+  width: 14px;
+  text-align: center;
+  flex-shrink: 0;
+  letter-spacing: 0.01em;
+}
+
+.ig-tree-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
 }
 
 .ig-stat-add {

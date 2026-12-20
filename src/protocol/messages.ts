@@ -10,6 +10,9 @@ export interface RepoOperationState {
   kind: 'merge' | 'rebase' | 'cherry-pick' | 'revert';
   label: string;
   conflictedCount: number;
+  branch?: string;
+  step?: number;
+  totalSteps?: number;
 }
 
 export interface RepoInfo {
@@ -420,6 +423,8 @@ export type CommitPanelToExtMessage =
   | { type: 'ready' }
   | { type: 'selectRepo'; repoId: string }
   | { type: 'refresh' }
+  | { type: 'pull' }
+  | { type: 'push' }
   | { type: 'setViewMode'; mode: 'changelists' | 'staging' }
   | { type: 'stageFiles'; paths: string[] }
   | { type: 'unstageFiles'; paths: string[] }

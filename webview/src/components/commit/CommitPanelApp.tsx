@@ -4,6 +4,7 @@ import type {
   CommitPanelToExtMessage,
   ExtToCommitPanelMessage,
   RepoInfo,
+  RepoOperationState,
   ShelfEntry,
   StashEntry,
   UiPreferences,
@@ -16,21 +17,43 @@ import { GlobalTooltip } from '../common/GlobalTooltip';
 import { Modal } from '../common/Modal';
 import { Popover } from '../common/Popover';
 import {
+  IconCheck,
   IconChevronDown,
   IconChevronRight,
+  IconClose,
   IconCollapseAll,
-  IconDiff,
+  IconCompare,
+  IconDoubleChevronRight,
   IconExpandAll,
-  IconFolder,
+  IconEye,
   IconHistory,
   IconPlus,
-  IconRefresh,
+  IconPull,
+  IconPush,
+  IconRefreshDual,
   IconRevert,
+  IconShelve,
   IconStash,
+  IconWarningTriangle,
 } from '../icons/IdeaIcons';
 
 const vscode = getVsCodeApi();
 const post = (msg: CommitPanelToExtMessage) => vscode.postMessage(msg);
+
+function formatOperationLabel(op: RepoOperationState, isEn: boolean): string {
+  const progress = op.step && op.totalSteps ? ` (${op.step}/${op.totalSteps})` : '';
+  const branch = op.branch ? ` ${op.branch}` : '';
+  switch (op.kind) {
+    case 'rebase':
+      return isEn ? `Rebasing${branch}${progress}` : `正在变基${branch}${progress}`;
+    case 'merge':
+      return isEn ? `Merging${branch}` : `正在合并${branch}`;
+    case 'cherry-pick':
+      return isEn ? 'Cherry-picking' : '正在拣选 (Cherry-Pick)';
+    case 'revert':
+      return isEn ? 'Reverting' : '正在还原 (Revert)';
+  }
+}
 
 export const CommitPanelApp: React.FC = () => {
   const [repos, setRepos] = useState<RepoInfo[]>([]);
@@ -39,13 +62,19 @@ export const CommitPanelApp: React.FC = () => {
   const [stashes, setStashes] = useState<StashEntry[]>([]);
   const [shelves, setShelves] = useState<ShelfEntry[]>([]);
   const [groupByDir, setGroupByDir] = useState(true);
+  const [compactMiddlePackages, setCompactMiddlePackages] = useState(true);
+  const [language, setLanguage] = useState<'zh-CN' | 'en'>('zh-CN');
 
-  const [activeTab, setActiveTab] = useState<'commit' | 'stash' | 'shelf'>('commit');
+  const [activeTab, setActiveTab] = useState<'commit' | 'shelf' | 'stash'>('commit');
   const [checkedPaths, setCheckedPaths] = useState<Set<string>>(new Set());
   const [selectedFile, setSelectedFile] = useState<{ file: ChangedFile; staged: boolean } | null>(null);
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set());
   const [expandSig, setExpandSig] = useState(0);
   const [collapseSig, setCollapseSig] = useState(0);
+
+  // Toolbar view options popover
+  const [viewOptionsOpen, setViewOptionsOpen] = useState(false);
+  const viewOptionsBtnRef = useRef<HTMLButtonElement>(null);
 
   // Composer state
   const [commitMessage, setCommitMessage] = useState('');
@@ -72,6 +101,10 @@ export const CommitPanelApp: React.FC = () => {
   const [toast, setToast] = useState<{ level: 'info' | 'warning' | 'error'; message: string } | null>(null);
   const toastTimerRef = useRef<number | undefined>(undefined);
 
+  const isEn = language === 'en';
+  const formatSectionCount = (n: number) => (isEn ? `${n} ${n === 1 ? 'FILE' : 'FILES'}` : `${n} 个文件`);
+  const formatFolderCount = (n: number) => (isEn ? `${n} ${n === 1 ? 'file' : 'files'}` : `${n} 个文件`);
+
   const showToast = (level: 'info' | 'warning' | 'error', message: string) => {
     setToast({ level, message });
     window.clearTimeout(toastTimerRef.current);
@@ -89,6 +122,8 @@ export const CommitPanelApp: React.FC = () => {
           setStashes(msg.stashes);
           setShelves(msg.shelves);
           setGroupByDir(msg.preferences.groupFilesByDirectory);
+          setCompactMiddlePackages(msg.preferences.compactMiddlePackages);
+          setLanguage(msg.preferences.language);
           // Default-check all tracked changed files (IDEA Commit default behavior)
           setCheckedPaths(
             new Set([
@@ -293,30 +328,73 @@ export const CommitPanelApp: React.FC = () => {
   const totalChanged =
     combinedTrackedFiles.length + status.untrackedFiles.length + status.conflictedFiles.length;
 
+  const allDiffableFiles = [...combinedTrackedFiles, ...status.untrackedFiles];
+
+  const handleOpenSelectedDiff = () => {
+    if (selectedFile) {
+      const list = selectedFile.staged ? status.stagedFiles : allDiffableFiles;
+      const idx = Math.max(
+        0,
+        list.findIndex((f) => f.path === selectedFile.file.path)
+      );
+      post({
+        type: 'openDiff',
+        file: selectedFile.file,
+        files: list.length > 0 ? list : [selectedFile.file],
+        activeIndex: idx,
+        staged: selectedFile.staged,
+      });
+      return;
+    }
+    if (allDiffableFiles.length > 0) {
+      post({
+        type: 'openDiff',
+        file: allDiffableFiles[0],
+        files: allDiffableFiles,
+        activeIndex: 0,
+        staged: false,
+      });
+    }
+  };
+
+  const handleShelveOrStashQuickAction = () => {
+    if (status.mode === 'changelists' && checkedPaths.size > 0) {
+      setShelfName('');
+      setShelfModalOpen(true);
+    } else if (totalChanged > 0) {
+      setStashMsg('');
+      setStashModalOpen(true);
+    }
+  };
+
+  const opState = status.repo.operationState;
+
   return (
     <div className="ig-commit-shell">
-      {/* Commit Panel Top Tabs: 提交 | 储藏 | 搁置 */}
+      {/* Segmented Pill Top Tabs: Commit | Shelf | Stash */}
       <div className="ig-commit-tabs">
         <button
           type="button"
-          className={`ig-tab${activeTab === 'commit' ? ' active' : ''}`}
+          className={`ig-commit-tab${activeTab === 'commit' ? ' active' : ''}`}
           onClick={() => setActiveTab('commit')}
         >
-          提交 {totalChanged > 0 ? `(${totalChanged})` : ''}
+          <span>{isEn ? 'Commit' : '提交'}</span>
         </button>
         <button
           type="button"
-          className={`ig-tab${activeTab === 'stash' ? ' active' : ''}`}
-          onClick={() => setActiveTab('stash')}
-        >
-          储藏 {stashes.length > 0 ? `(${stashes.length})` : ''}
-        </button>
-        <button
-          type="button"
-          className={`ig-tab${activeTab === 'shelf' ? ' active' : ''}`}
+          className={`ig-commit-tab${activeTab === 'shelf' ? ' active' : ''}`}
           onClick={() => setActiveTab('shelf')}
         >
-          搁置 {shelves.length > 0 ? `(${shelves.length})` : ''}
+          <span>{isEn ? 'Shelf' : '搁置'}</span>
+          {shelves.length > 0 && <span className="ig-commit-tab-badge">{shelves.length}</span>}
+        </button>
+        <button
+          type="button"
+          className={`ig-commit-tab${activeTab === 'stash' ? ' active' : ''}`}
+          onClick={() => setActiveTab('stash')}
+        >
+          <span>{isEn ? 'Stash' : '储藏'}</span>
+          {stashes.length > 0 && <span className="ig-commit-tab-badge">{stashes.length}</span>}
         </button>
 
         <div style={{ flex: 1 }} />
@@ -324,7 +402,7 @@ export const CommitPanelApp: React.FC = () => {
         {repos.length > 1 && (
           <select
             className="ig-select"
-            style={{ maxWidth: 115, height: 22 }}
+            style={{ maxWidth: 112, height: 24 }}
             value={activeRepoId}
             onChange={(e) => post({ type: 'selectRepo', repoId: e.target.value })}
           >
@@ -337,177 +415,326 @@ export const CommitPanelApp: React.FC = () => {
         )}
       </div>
 
-      {/* Operation Banner (Merge / Rebase / Cherry-pick in progress) */}
-      {status.repo.operationState && (
-        <div className="ig-op-banner">
-          <span className="ig-op-banner-title">
-            {status.repo.operationState.label} 进行中
+      {/* Operation Banner (Rebase / Merge / Cherry-pick in progress) */}
+      {opState && (
+        <div className="ig-commit-op-banner">
+          <IconWarningTriangle size={16} />
+          <span className="ig-commit-op-text" title={formatOperationLabel(opState, isEn)}>
+            {formatOperationLabel(opState, isEn)}
           </span>
-          {status.repo.operationState.conflictedCount > 0 && (
+          <div className="ig-commit-op-actions">
             <button
               type="button"
-              className="ig-mini-btn"
-              onClick={() => post({ type: 'operationControl', action: 'resolveConflicts' })}
+              className="ig-op-sq-btn continue"
+              disabled={opState.conflictedCount > 0}
+              title={
+                opState.conflictedCount > 0
+                  ? isEn
+                    ? 'Resolve all conflicts before continuing'
+                    : '请先解决所有冲突后再继续'
+                  : isEn
+                    ? 'Continue'
+                    : '继续 (Continue)'
+              }
+              onClick={() => post({ type: 'operationControl', action: 'continue' })}
             >
-              解决冲突
+              <IconDoubleChevronRight size={14} />
             </button>
-          )}
-          <button
-            type="button"
-            className="ig-mini-btn"
-            disabled={status.repo.operationState.conflictedCount > 0}
-            onClick={() => post({ type: 'operationControl', action: 'continue' })}
-          >
-            继续
-          </button>
-          <button
-            type="button"
-            className="ig-mini-btn danger"
-            onClick={() => post({ type: 'operationControl', action: 'abort' })}
-          >
-            中止
-          </button>
+            <button
+              type="button"
+              className="ig-op-sq-btn abort"
+              title={isEn ? 'Abort' : '中止 (Abort)'}
+              onClick={() => post({ type: 'operationControl', action: 'abort' })}
+            >
+              <IconClose size={13} />
+            </button>
+          </div>
         </div>
       )}
 
       {activeTab === 'commit' && (
         <>
-          {/* IDEA Commit Toolbar */}
+          {/* Compact JetBrains-Style Action Toolbar */}
           <div className="ig-commit-toolbar">
-            <button type="button" className="ig-icon-btn" title="刷新状态" onClick={() => post({ type: 'refresh' })}>
-              <IconRefresh size={13} />
+            <button
+              type="button"
+              className="ig-icon-btn"
+              title={isEn ? 'Refresh' : '刷新状态'}
+              onClick={() => post({ type: 'refresh' })}
+            >
+              <IconRefreshDual size={15} />
             </button>
             <button
               type="button"
               className="ig-icon-btn"
               disabled={checkedPaths.size === 0}
-              title="撤销已勾选更改 (Rollback)"
+              title={isEn ? 'Rollback selected changes' : '撤销已勾选更改 (Rollback)'}
               onClick={() => post({ type: 'rollbackFiles', paths: [...checkedPaths] })}
             >
-              <IconRevert size={13} />
-            </button>
-            <button
-              type="button"
-              className="ig-icon-btn"
-              disabled={!selectedFile}
-              title="显示差异 (IDEA Diff)"
-              onClick={() => {
-                if (selectedFile) {
-                  post({
-                    type: 'openDiff',
-                    file: selectedFile.file,
-                    files: [selectedFile.file],
-                    activeIndex: 0,
-                    staged: selectedFile.staged,
-                  });
-                }
-              }}
-            >
-              <IconDiff size={13} />
+              <IconRevert size={15} />
             </button>
             <button
               type="button"
               className="ig-icon-btn"
               disabled={totalChanged === 0}
-              title="储藏更改 (Stash)"
-              onClick={() => {
-                setStashMsg('');
-                setStashModalOpen(true);
-              }}
+              title={
+                status.mode === 'changelists' && checkedPaths.size > 0
+                  ? isEn
+                    ? 'Shelve selected changes'
+                    : '搁置已勾选更改 (Shelve)'
+                  : isEn
+                    ? 'Stash changes'
+                    : '储藏当前更改 (Stash)'
+              }
+              onClick={handleShelveOrStashQuickAction}
             >
-              <IconStash size={13} />
-            </button>
-            {status.mode === 'changelists' && (
-              <button
-                type="button"
-                className="ig-icon-btn"
-                title="新建更改列表 (Changelist)"
-                onClick={() => {
-                  setNewClName('');
-                  setChangelistModalOpen(true);
-                }}
-              >
-                <IconPlus size={13} />
-              </button>
-            )}
-            <button
-              type="button"
-              className={`ig-icon-btn${groupByDir ? ' active' : ''}`}
-              title="按目录分组"
-              onClick={() => {
-                const next = !groupByDir;
-                setGroupByDir(next);
-                post({ type: 'updatePreferences', patch: { groupFilesByDirectory: next } as Partial<UiPreferences> });
-              }}
-            >
-              <IconFolder size={13} />
+              <IconShelve size={15} />
             </button>
             <button
               type="button"
               className="ig-icon-btn"
-              title="全部展开"
+              disabled={allDiffableFiles.length === 0 && !selectedFile}
+              title={isEn ? 'Show Diff' : '显示差异 (IDEA Diff)'}
+              onClick={handleOpenSelectedDiff}
+            >
+              <IconCompare size={15} />
+            </button>
+            <button
+              type="button"
+              className="ig-icon-btn ig-pull-btn"
+              title={
+                status.repo.behind > 0
+                  ? isEn
+                    ? `Pull / Update Project (${status.repo.behind} behind)`
+                    : `拉取 / 更新项目 (落后 ${status.repo.behind} 个提交)`
+                  : isEn
+                    ? 'Pull / Update Project'
+                    : '拉取 / 更新项目 (Pull)'
+              }
+              onClick={() => post({ type: 'pull' })}
+            >
+              <IconPull size={15} />
+            </button>
+            <button
+              type="button"
+              className="ig-icon-btn ig-push-btn"
+              title={
+                status.repo.ahead > 0
+                  ? isEn
+                    ? `Push (${status.repo.ahead} outgoing)`
+                    : `推送 (${status.repo.ahead} 个待推送提交)`
+                  : isEn
+                    ? 'Push'
+                    : '推送 (Push)'
+              }
+              onClick={() => post({ type: 'push' })}
+            >
+              <IconPush size={15} />
+            </button>
+
+            <div style={{ flex: 1 }} />
+
+            <button
+              ref={viewOptionsBtnRef}
+              type="button"
+              className={`ig-icon-btn${viewOptionsOpen ? ' active' : ''}`}
+              title={isEn ? 'View Options' : '视图与模式选项'}
+              onClick={() => setViewOptionsOpen((v) => !v)}
+            >
+              <IconEye size={15} />
+            </button>
+            <button
+              type="button"
+              className="ig-icon-btn"
+              title={isEn ? 'Expand All' : '全部展开'}
               onClick={() => {
                 setCollapsedSections(new Set());
                 setExpandSig((n) => n + 1);
               }}
             >
-              <IconExpandAll size={13} />
+              <IconExpandAll size={15} />
             </button>
             <button
               type="button"
               className="ig-icon-btn"
-              title="全部收起"
+              title={isEn ? 'Collapse All' : '全部收起'}
               onClick={() => setCollapseSig((n) => n + 1)}
             >
-              <IconCollapseAll size={13} />
+              <IconCollapseAll size={15} />
             </button>
 
-            <div style={{ flex: 1 }} />
-
-            <select
-              className="ig-select"
-              style={{ height: 21, fontSize: 11 }}
-              value={status.mode}
-              title="切换 IDEA 更改列表模式 / Git 暂存区模式"
-              onChange={(e) =>
-                post({ type: 'setViewMode', mode: e.target.value as 'changelists' | 'staging' })
-              }
+            <Popover
+              anchorEl={viewOptionsBtnRef.current}
+              open={viewOptionsOpen}
+              onClose={() => setViewOptionsOpen(false)}
+              align="right"
             >
-              <option value="changelists">更改列表</option>
-              <option value="staging">暂存区</option>
-            </select>
+              <div className="ig-popover-section-label">{isEn ? 'Group By' : '显示选项'}</div>
+              <button
+                type="button"
+                className="ig-popover-item"
+                onClick={() => {
+                  const next = !groupByDir;
+                  setGroupByDir(next);
+                  post({
+                    type: 'updatePreferences',
+                    patch: { groupFilesByDirectory: next } as Partial<UiPreferences>,
+                  });
+                }}
+              >
+                <span className="ig-popover-check">{groupByDir ? <IconCheck size={12} /> : null}</span>
+                <span>{isEn ? 'Directory' : '按目录分组'}</span>
+              </button>
+              <button
+                type="button"
+                className="ig-popover-item"
+                disabled={!groupByDir}
+                onClick={() => {
+                  const next = !compactMiddlePackages;
+                  setCompactMiddlePackages(next);
+                  post({
+                    type: 'updatePreferences',
+                    patch: { compactMiddlePackages: next } as Partial<UiPreferences>,
+                  });
+                }}
+              >
+                <span className="ig-popover-check">
+                  {compactMiddlePackages ? <IconCheck size={12} /> : null}
+                </span>
+                <span>{isEn ? 'Compact Middle Packages' : '压缩空中间目录'}</span>
+              </button>
+
+              <div className="ig-ctx-sep" />
+              <div className="ig-popover-section-label">{isEn ? 'Commit Mode' : '提交模式'}</div>
+              <button
+                type="button"
+                className="ig-popover-item"
+                onClick={() => {
+                  post({ type: 'setViewMode', mode: 'changelists' });
+                  setViewOptionsOpen(false);
+                }}
+              >
+                <span className="ig-popover-check">
+                  {status.mode === 'changelists' ? <IconCheck size={12} /> : null}
+                </span>
+                <span>{isEn ? 'Changelists' : '更改列表 (Changelists)'}</span>
+              </button>
+              <button
+                type="button"
+                className="ig-popover-item"
+                onClick={() => {
+                  post({ type: 'setViewMode', mode: 'staging' });
+                  setViewOptionsOpen(false);
+                }}
+              >
+                <span className="ig-popover-check">
+                  {status.mode === 'staging' ? <IconCheck size={12} /> : null}
+                </span>
+                <span>{isEn ? 'Staging Area' : '暂存区 (Staging Area)'}</span>
+              </button>
+
+              <div className="ig-ctx-sep" />
+              <div className="ig-popover-section-label">{isEn ? 'Actions' : '快捷操作'}</div>
+              {status.mode === 'changelists' && (
+                <button
+                  type="button"
+                  className="ig-popover-item"
+                  onClick={() => {
+                    setViewOptionsOpen(false);
+                    setNewClName('');
+                    setChangelistModalOpen(true);
+                  }}
+                >
+                  <span className="ig-popover-check">
+                    <IconPlus size={12} color="var(--ig-fg-muted)" />
+                  </span>
+                  <span>{isEn ? 'New Changelist...' : '新建更改列表...'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="ig-popover-item"
+                disabled={totalChanged === 0}
+                onClick={() => {
+                  setViewOptionsOpen(false);
+                  setStashMsg('');
+                  setStashModalOpen(true);
+                }}
+              >
+                <span className="ig-popover-check">
+                  <IconStash size={12} color="var(--ig-fg-muted)" />
+                </span>
+                <span>{isEn ? 'Stash Changes...' : '储藏当前更改 (Stash)...'}</span>
+              </button>
+              <button
+                type="button"
+                className="ig-popover-item"
+                disabled={checkedPaths.size === 0}
+                onClick={() => {
+                  setViewOptionsOpen(false);
+                  setShelfName('');
+                  setShelfModalOpen(true);
+                }}
+              >
+                <span className="ig-popover-check">
+                  <IconShelve size={12} color="var(--ig-fg-muted)" />
+                </span>
+                <span>{isEn ? 'Shelve Selected...' : '搁置已勾选更改 (Shelve)...'}</span>
+              </button>
+            </Popover>
           </div>
 
           {/* Changes Tree Area */}
-          <div style={{ flex: 1, overflow: 'auto', minHeight: 0 }}>
+          <div className="ig-commit-tree-scroll">
             {/* Conflicted Files */}
             {status.conflictedFiles.length > 0 && (
-              <div>
+              <div className="ig-section-block conflict-block">
                 <div
-                  className="ig-section-header conflict"
+                  className="ig-section-header"
                   onClick={() => toggleSection('conflicts')}
                 >
-                  {collapsedSections.has('conflicts') ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}
-                  <span>合并冲突</span>
-                  <span className="ig-section-count">{status.conflictedFiles.length}</span>
-                  <div className="ig-section-actions">
-                    <button
-                      type="button"
-                      className="ig-mini-btn"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        post({ type: 'operationControl', action: 'resolveConflicts' });
-                      }}
-                    >
-                      三栏合并
-                    </button>
-                  </div>
+                  <input
+                    type="checkbox"
+                    className="ig-checkbox"
+                    checked={false}
+                    disabled
+                    title={isEn ? 'Resolve conflicts before committing' : '请先解决冲突后再提交'}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={() => {}}
+                  />
+                  <span className="ig-section-chevron">
+                    {collapsedSections.has('conflicts') ? (
+                      <IconChevronRight size={12} />
+                    ) : (
+                      <IconChevronDown size={12} />
+                    )}
+                  </span>
+                  <span className="ig-section-title">
+                    {isEn ? 'MERGE CONFLICTS' : '合并冲突'}
+                  </span>
+                  <span className="ig-section-count">
+                    {formatSectionCount(status.conflictedFiles.length)}
+                  </span>
+                  <button
+                    type="button"
+                    className="ig-section-link"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      post({ type: 'operationControl', action: 'resolveConflicts' });
+                    }}
+                  >
+                    {isEn ? 'RESOLVE' : '解决冲突'}
+                  </button>
                 </div>
                 {!collapsedSections.has('conflicts') && (
                   <FileTree
+                    variant="commit"
                     files={status.conflictedFiles}
                     groupByDirectory={groupByDir}
+                    compactMiddlePackages={compactMiddlePackages}
                     selectedPath={selectedFile?.file.path}
+                    showStatusBadge
+                    formatFileCount={formatFolderCount}
                     onSelectFile={(f) => setSelectedFile({ file: f, staged: false })}
                     onDoubleClickFile={(f) => post({ type: 'openMergeEditor', path: f.path })}
                     renderFileActions={(f) => (
@@ -519,9 +746,11 @@ export const CommitPanelApp: React.FC = () => {
                           post({ type: 'openMergeEditor', path: f.path });
                         }}
                       >
-                        解决
+                        {isEn ? 'Resolve' : '解决'}
                       </button>
                     )}
+                    expandSignal={expandSig}
+                    collapseSignal={collapseSig}
                   />
                 )}
               </div>
@@ -537,9 +766,10 @@ export const CommitPanelApp: React.FC = () => {
                   const allChecked = clPaths.length > 0 && checkedInCl === clPaths.length;
                   const someChecked = checkedInCl > 0 && !allChecked;
                   const isCol = collapsedSections.has(`cl:${cl.id}`);
+                  const displayName = cl.isDefault && isEn ? 'Changes' : cl.name;
 
                   return (
-                    <div key={cl.id}>
+                    <div key={cl.id} className="ig-section-block">
                       <div
                         className="ig-section-header"
                         onClick={() => toggleSection(`cl:${cl.id}`)}
@@ -583,9 +813,9 @@ export const CommitPanelApp: React.FC = () => {
                           setContextMenu({ x: e.clientX, y: e.clientY, items });
                         }}
                       >
-                        {isCol ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}
                         <input
                           type="checkbox"
+                          className="ig-checkbox"
                           checked={allChecked}
                           ref={(el) => {
                             if (el) {
@@ -595,23 +825,46 @@ export const CommitPanelApp: React.FC = () => {
                           onClick={(e) => e.stopPropagation()}
                           onChange={(e) => toggleCheck(clPaths, e.target.checked)}
                         />
-                        <span style={{ fontWeight: cl.isActive ? 600 : 400 }}>{cl.name}</span>
-                        <span className="ig-section-count">{filesInCl.length} 个文件</span>
+                        <span className="ig-section-chevron">
+                          {isCol ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}
+                        </span>
+                        <span className={`ig-section-title${cl.isActive ? '' : ' inactive-cl'}`}>
+                          {displayName}
+                        </span>
+                        <span className="ig-section-count">{formatSectionCount(filesInCl.length)}</span>
                       </div>
                       {!isCol && filesInCl.length > 0 && (
                         <FileTree
+                          variant="commit"
                           files={filesInCl}
                           groupByDirectory={groupByDir}
+                          compactMiddlePackages={compactMiddlePackages}
                           selectedPath={selectedFile?.file.path}
                           showCheckboxes
+                          showStatusBadge
+                          formatFileCount={formatFolderCount}
                           checkedPaths={checkedPaths}
                           onToggleCheck={toggleCheck}
                           onSelectFile={(f) => setSelectedFile({ file: f, staged: false })}
                           onClickFile={(f, idx) =>
-                            post({ type: 'openDiff', file: f, files: filesInCl, activeIndex: idx, staged: false, preserveFocus: true })
+                            post({
+                              type: 'openDiff',
+                              file: f,
+                              files: filesInCl,
+                              activeIndex: idx,
+                              staged: false,
+                              preserveFocus: true,
+                            })
                           }
                           onDoubleClickFile={(f, idx) =>
-                            post({ type: 'openDiff', file: f, files: filesInCl, activeIndex: idx, staged: false, preserveFocus: false })
+                            post({
+                              type: 'openDiff',
+                              file: f,
+                              files: filesInCl,
+                              activeIndex: idx,
+                              staged: false,
+                              preserveFocus: false,
+                            })
                           }
                           onContextMenuFile={(e, f, idx) => openFileMenu(e, f, filesInCl, idx, false)}
                           expandSignal={expandSig}
@@ -630,11 +883,11 @@ export const CommitPanelApp: React.FC = () => {
                   const someU = checkedU > 0 && !allU;
                   const isCol = collapsedSections.has('untracked');
                   return (
-                    <div>
+                    <div className="ig-section-block">
                       <div className="ig-section-header" onClick={() => toggleSection('untracked')}>
-                        {isCol ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}
                         <input
                           type="checkbox"
+                          className="ig-checkbox"
                           checked={allU}
                           ref={(el) => {
                             if (el) {
@@ -644,15 +897,26 @@ export const CommitPanelApp: React.FC = () => {
                           onClick={(e) => e.stopPropagation()}
                           onChange={(e) => toggleCheck(uPaths, e.target.checked)}
                         />
-                        <span>未版本控制的文件</span>
-                        <span className="ig-section-count">{status.untrackedFiles.length} 个文件</span>
+                        <span className="ig-section-chevron">
+                          {isCol ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}
+                        </span>
+                        <span className="ig-section-title">
+                          {isEn ? 'UNVERSIONED FILES' : '未版本控制的文件'}
+                        </span>
+                        <span className="ig-section-count">
+                          {formatSectionCount(status.untrackedFiles.length)}
+                        </span>
                       </div>
                       {!isCol && (
                         <FileTree
+                          variant="commit"
                           files={status.untrackedFiles}
                           groupByDirectory={groupByDir}
+                          compactMiddlePackages={compactMiddlePackages}
                           selectedPath={selectedFile?.file.path}
                           showCheckboxes
+                          showStatusBadge
+                          formatFileCount={formatFolderCount}
                           checkedPaths={checkedPaths}
                           onToggleCheck={toggleCheck}
                           onSelectFile={(f) => setSelectedFile({ file: f, staged: false })}
@@ -690,37 +954,63 @@ export const CommitPanelApp: React.FC = () => {
             ) : (
               /* Git Staging Area Mode */
               <>
-                <div>
+                <div className="ig-section-block">
                   <div className="ig-section-header" onClick={() => toggleSection('staged')}>
-                    {collapsedSections.has('staged') ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}
-                    <span>已暂存的更改</span>
-                    <span className="ig-section-count">{status.stagedFiles.length}</span>
+                    <span className="ig-section-chevron">
+                      {collapsedSections.has('staged') ? (
+                        <IconChevronRight size={12} />
+                      ) : (
+                        <IconChevronDown size={12} />
+                      )}
+                    </span>
+                    <span className="ig-section-title">{isEn ? 'STAGED' : '已暂存的更改'}</span>
+                    <span className="ig-section-count">
+                      {formatSectionCount(status.stagedFiles.length)}
+                    </span>
                     {status.stagedFiles.length > 0 && (
                       <div className="ig-section-actions">
                         <button
                           type="button"
-                          className="ig-mini-btn"
+                          className="ig-section-link"
                           onClick={(e) => {
                             e.stopPropagation();
                             post({ type: 'unstageFiles', paths: status.stagedFiles.map((f) => f.path) });
                           }}
                         >
-                          全部取消
+                          {isEn ? 'UNSTAGE ALL' : '全部取消'}
                         </button>
                       </div>
                     )}
                   </div>
                   {!collapsedSections.has('staged') && (
                     <FileTree
+                      variant="commit"
                       files={status.stagedFiles}
                       groupByDirectory={groupByDir}
+                      compactMiddlePackages={compactMiddlePackages}
                       selectedPath={selectedFile?.staged ? selectedFile.file.path : undefined}
+                      showStatusBadge
+                      formatFileCount={formatFolderCount}
                       onSelectFile={(f) => setSelectedFile({ file: f, staged: true })}
                       onClickFile={(f, idx) =>
-                        post({ type: 'openDiff', file: f, files: status.stagedFiles, activeIndex: idx, staged: true, preserveFocus: true })
+                        post({
+                          type: 'openDiff',
+                          file: f,
+                          files: status.stagedFiles,
+                          activeIndex: idx,
+                          staged: true,
+                          preserveFocus: true,
+                        })
                       }
                       onDoubleClickFile={(f, idx) =>
-                        post({ type: 'openDiff', file: f, files: status.stagedFiles, activeIndex: idx, staged: true, preserveFocus: false })
+                        post({
+                          type: 'openDiff',
+                          file: f,
+                          files: status.stagedFiles,
+                          activeIndex: idx,
+                          staged: true,
+                          preserveFocus: false,
+                        })
                       }
                       onContextMenuFile={(e, f, idx) => openFileMenu(e, f, status.stagedFiles, idx, true)}
                       renderFileActions={(f) => (
@@ -733,26 +1023,34 @@ export const CommitPanelApp: React.FC = () => {
                             post({ type: 'unstageFiles', paths: [f.path] });
                           }}
                         >
-                          -
+                          −
                         </button>
                       )}
                       emptyText="暂存区为空"
+                      expandSignal={expandSig}
+                      collapseSignal={collapseSig}
                     />
                   )}
                 </div>
 
-                <div>
+                <div className="ig-section-block">
                   <div className="ig-section-header" onClick={() => toggleSection('unstaged')}>
-                    {collapsedSections.has('unstaged') ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}
-                    <span>未暂存的更改</span>
+                    <span className="ig-section-chevron">
+                      {collapsedSections.has('unstaged') ? (
+                        <IconChevronRight size={12} />
+                      ) : (
+                        <IconChevronDown size={12} />
+                      )}
+                    </span>
+                    <span className="ig-section-title">{isEn ? 'UNSTAGED' : '未暂存的更改'}</span>
                     <span className="ig-section-count">
-                      {status.unstagedFiles.length + status.untrackedFiles.length}
+                      {formatSectionCount(status.unstagedFiles.length + status.untrackedFiles.length)}
                     </span>
                     {status.unstagedFiles.length + status.untrackedFiles.length > 0 && (
                       <div className="ig-section-actions">
                         <button
                           type="button"
-                          className="ig-mini-btn"
+                          className="ig-section-link"
                           onClick={(e) => {
                             e.stopPropagation();
                             post({
@@ -764,24 +1062,42 @@ export const CommitPanelApp: React.FC = () => {
                             });
                           }}
                         >
-                          全部暂存
+                          {isEn ? 'STAGE ALL' : '全部暂存'}
                         </button>
                       </div>
                     )}
                   </div>
                   {!collapsedSections.has('unstaged') && (
                     <FileTree
+                      variant="commit"
                       files={[...status.unstagedFiles, ...status.untrackedFiles]}
                       groupByDirectory={groupByDir}
+                      compactMiddlePackages={compactMiddlePackages}
                       selectedPath={selectedFile && !selectedFile.staged ? selectedFile.file.path : undefined}
+                      showStatusBadge
+                      formatFileCount={formatFolderCount}
                       onSelectFile={(f) => setSelectedFile({ file: f, staged: false })}
                       onClickFile={(f, idx) => {
                         const all = [...status.unstagedFiles, ...status.untrackedFiles];
-                        post({ type: 'openDiff', file: f, files: all, activeIndex: idx, staged: false, preserveFocus: true });
+                        post({
+                          type: 'openDiff',
+                          file: f,
+                          files: all,
+                          activeIndex: idx,
+                          staged: false,
+                          preserveFocus: true,
+                        });
                       }}
                       onDoubleClickFile={(f, idx) => {
                         const all = [...status.unstagedFiles, ...status.untrackedFiles];
-                        post({ type: 'openDiff', file: f, files: all, activeIndex: idx, staged: false, preserveFocus: false });
+                        post({
+                          type: 'openDiff',
+                          file: f,
+                          files: all,
+                          activeIndex: idx,
+                          staged: false,
+                          preserveFocus: false,
+                        });
                       }}
                       onContextMenuFile={(e, f, idx) => {
                         const all = [...status.unstagedFiles, ...status.untrackedFiles];
@@ -801,6 +1117,8 @@ export const CommitPanelApp: React.FC = () => {
                         </button>
                       )}
                       emptyText="工作区干净"
+                      expandSignal={expandSig}
+                      collapseSignal={collapseSig}
                     />
                   )}
                 </div>
@@ -820,14 +1138,16 @@ export const CommitPanelApp: React.FC = () => {
               <label>
                 <input
                   type="checkbox"
+                  className="ig-checkbox"
                   checked={amend}
                   onChange={(e) => handleAmendToggle(e.target.checked)}
                 />
-                <span>修订 (Amend)</span>
+                <span>{isEn ? 'Amend' : '修订 (Amend)'}</span>
               </label>
               <label>
                 <input
                   type="checkbox"
+                  className="ig-checkbox"
                   checked={signOff}
                   onChange={(e) => setSignOff(e.target.checked)}
                 />
@@ -840,10 +1160,10 @@ export const CommitPanelApp: React.FC = () => {
                 ref={historyBtnRef}
                 type="button"
                 className="ig-icon-btn"
-                title="提交消息历史"
+                title={isEn ? 'Commit message history' : '提交消息历史'}
                 onClick={() => setHistoryOpen((v) => !v)}
               >
-                <IconHistory size={13} />
+                <IconHistory size={14} />
               </button>
 
               <Popover
@@ -852,11 +1172,13 @@ export const CommitPanelApp: React.FC = () => {
                 onClose={() => setHistoryOpen(false)}
                 align="right"
               >
-                <div style={{ fontSize: 11, color: 'var(--ig-fg-muted)', padding: '2px 6px 4px' }}>
-                  最近提交消息
+                <div className="ig-popover-section-label">
+                  {isEn ? 'Recent Messages' : '最近提交消息'}
                 </div>
                 {status.commitHistory.length === 0 ? (
-                  <div style={{ padding: 8, fontSize: 11, color: 'var(--ig-fg-muted)' }}>暂无历史消息</div>
+                  <div style={{ padding: 8, fontSize: 11, color: 'var(--ig-fg-muted)' }}>
+                    {isEn ? 'No history yet' : '暂无历史消息'}
+                  </div>
                 ) : (
                   status.commitHistory.map((m, i) => (
                     <button
@@ -879,7 +1201,7 @@ export const CommitPanelApp: React.FC = () => {
 
             <textarea
               className="ig-composer-textarea"
-              placeholder="提交消息 (⌘+Enter 提交)"
+              placeholder={isEn ? 'Commit message (⌘+Enter to commit)' : '提交消息 (⌘+Enter 提交)'}
               value={commitMessage}
               onChange={(e) => setCommitMessage(e.target.value)}
               onKeyDown={(e) => {
@@ -898,7 +1220,7 @@ export const CommitPanelApp: React.FC = () => {
                 disabled={!commitMessage.trim()}
                 onClick={() => handleCommit(false)}
               >
-                {amend ? '修订提交' : '提交'}
+                {amend ? (isEn ? 'Amend Commit' : '修订提交') : isEn ? 'Commit' : '提交'}
               </button>
               <button
                 type="button"
@@ -906,11 +1228,125 @@ export const CommitPanelApp: React.FC = () => {
                 disabled={!commitMessage.trim()}
                 onClick={() => handleCommit(true)}
               >
-                提交并推送...
+                {isEn ? 'Commit and Push...' : '提交并推送...'}
               </button>
             </div>
           </div>
         </>
+      )}
+
+      {/* Shelf Tab (IDEA Patch-Based Shelf) */}
+      {activeTab === 'shelf' && (
+        <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+          <div className="ig-commit-toolbar">
+            <button
+              type="button"
+              className="ig-btn ig-btn-primary"
+              style={{ height: 23, padding: '0 9px', borderRadius: 5 }}
+              disabled={checkedPaths.size === 0}
+              onClick={() => {
+                setShelfName('');
+                setShelfModalOpen(true);
+              }}
+            >
+              + 搁置已勾选 ({checkedPaths.size})
+            </button>
+            <button
+              type="button"
+              className="ig-mini-btn"
+              style={{ marginLeft: 4, height: 23 }}
+              onClick={() => post({ type: 'applyPatch' })}
+            >
+              应用补丁...
+            </button>
+            <div style={{ flex: 1 }} />
+            <button type="button" className="ig-icon-btn" title="刷新" onClick={() => post({ type: 'refresh' })}>
+              <IconRefreshDual size={15} />
+            </button>
+          </div>
+          <div style={{ flex: 1, overflow: 'auto' }}>
+            {shelves.length === 0 ? (
+              <div className="ig-empty-state">暂无搁置更改 (IDEA Shelf)</div>
+            ) : (
+              shelves.map((sh) => {
+                const isExp = expandedShelves.has(sh.id);
+                return (
+                  <div key={sh.id} className="ig-stash-card">
+                    <div
+                      className="ig-stash-card-head"
+                      onClick={() =>
+                        setExpandedShelves((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(sh.id)) {
+                            next.delete(sh.id);
+                          } else {
+                            next.add(sh.id);
+                          }
+                          return next;
+                        })
+                      }
+                    >
+                      {isExp ? <IconChevronDown size={13} /> : <IconChevronRight size={13} />}
+                      <strong>{sh.name}</strong>
+                    </div>
+                    <div className="ig-stash-card-meta">
+                      <span>{sh.files.length} 个文件</span>
+                      <span>· {sh.baseBranch}</span>
+                      <span>· {sh.dateFormatted}</span>
+                    </div>
+                    <div className="ig-stash-card-actions">
+                      <button
+                        type="button"
+                        className="ig-mini-btn"
+                        onClick={() =>
+                          post({ type: 'shelfAction', action: 'unshelve', id: sh.id, removeAfter: true })
+                        }
+                      >
+                        取消搁置并移除
+                      </button>
+                      <button
+                        type="button"
+                        className="ig-mini-btn"
+                        onClick={() =>
+                          post({ type: 'shelfAction', action: 'unshelve', id: sh.id, removeAfter: false })
+                        }
+                      >
+                        仅应用
+                      </button>
+                      <button
+                        type="button"
+                        className="ig-mini-btn danger"
+                        onClick={() => post({ type: 'shelfAction', action: 'delete', id: sh.id })}
+                      >
+                        删除
+                      </button>
+                    </div>
+                    {isExp && (
+                      <div style={{ marginTop: 6, paddingLeft: 6 }}>
+                        <FileTree
+                          variant="commit"
+                          files={sh.files}
+                          groupByDirectory={false}
+                          showStatusBadge
+                          onSelectFile={() => {}}
+                          onDoubleClickFile={(f, idx) =>
+                            post({
+                              type: 'openShelfDiff',
+                              shelfId: sh.id,
+                              file: f,
+                              files: sh.files,
+                              activeIndex: idx,
+                            })
+                          }
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
       )}
 
       {/* Stash Tab */}
@@ -920,7 +1356,7 @@ export const CommitPanelApp: React.FC = () => {
             <button
               type="button"
               className="ig-btn ig-btn-primary"
-              style={{ height: 22, padding: '0 8px' }}
+              style={{ height: 23, padding: '0 9px', borderRadius: 5 }}
               disabled={totalChanged === 0}
               onClick={() => {
                 setStashMsg('');
@@ -931,7 +1367,7 @@ export const CommitPanelApp: React.FC = () => {
             </button>
             <div style={{ flex: 1 }} />
             <button type="button" className="ig-icon-btn" title="刷新" onClick={() => post({ type: 'refresh' })}>
-              <IconRefresh size={13} />
+              <IconRefreshDual size={15} />
             </button>
           </div>
           <div style={{ flex: 1, overflow: 'auto' }}>
@@ -1000,10 +1436,12 @@ export const CommitPanelApp: React.FC = () => {
                       </button>
                     </div>
                     {isExp && s.files && (
-                      <div style={{ marginTop: 6, paddingLeft: 12 }}>
+                      <div style={{ marginTop: 6, paddingLeft: 6 }}>
                         <FileTree
+                          variant="commit"
                           files={s.files}
                           groupByDirectory={false}
+                          showStatusBadge
                           onSelectFile={() => {}}
                           onDoubleClickFile={(f, idx) =>
                             post({
@@ -1011,118 +1449,6 @@ export const CommitPanelApp: React.FC = () => {
                               stashIndex: s.index,
                               file: f,
                               files: s.files!,
-                              activeIndex: idx,
-                            })
-                          }
-                        />
-                      </div>
-                    )}
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Shelf Tab (IDEA Patch-Based Shelf) */}
-      {activeTab === 'shelf' && (
-        <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
-          <div className="ig-commit-toolbar">
-            <button
-              type="button"
-              className="ig-btn ig-btn-primary"
-              style={{ height: 22, padding: '0 8px' }}
-              disabled={checkedPaths.size === 0}
-              onClick={() => {
-                setShelfName('');
-                setShelfModalOpen(true);
-              }}
-            >
-              + 搁置已勾选 ({checkedPaths.size})
-            </button>
-            <button
-              type="button"
-              className="ig-mini-btn"
-              style={{ marginLeft: 4 }}
-              onClick={() => post({ type: 'applyPatch' })}
-            >
-              应用补丁...
-            </button>
-            <div style={{ flex: 1 }} />
-            <button type="button" className="ig-icon-btn" title="刷新" onClick={() => post({ type: 'refresh' })}>
-              <IconRefresh size={13} />
-            </button>
-          </div>
-          <div style={{ flex: 1, overflow: 'auto' }}>
-            {shelves.length === 0 ? (
-              <div className="ig-empty-state">暂无搁置更改 (IDEA Shelf)</div>
-            ) : (
-              shelves.map((sh) => {
-                const isExp = expandedShelves.has(sh.id);
-                return (
-                  <div key={sh.id} className="ig-stash-card">
-                    <div
-                      className="ig-stash-card-head"
-                      onClick={() =>
-                        setExpandedShelves((prev) => {
-                          const next = new Set(prev);
-                          if (next.has(sh.id)) {
-                            next.delete(sh.id);
-                          } else {
-                            next.add(sh.id);
-                          }
-                          return next;
-                        })
-                      }
-                    >
-                      {isExp ? <IconChevronDown size={13} /> : <IconChevronRight size={13} />}
-                      <strong>{sh.name}</strong>
-                    </div>
-                    <div className="ig-stash-card-meta">
-                      <span>{sh.files.length} 个文件</span>
-                      <span>· {sh.baseBranch}</span>
-                      <span>· {sh.dateFormatted}</span>
-                    </div>
-                    <div className="ig-stash-card-actions">
-                      <button
-                        type="button"
-                        className="ig-mini-btn"
-                        onClick={() =>
-                          post({ type: 'shelfAction', action: 'unshelve', id: sh.id, removeAfter: true })
-                        }
-                      >
-                        取消搁置并移除
-                      </button>
-                      <button
-                        type="button"
-                        className="ig-mini-btn"
-                        onClick={() =>
-                          post({ type: 'shelfAction', action: 'unshelve', id: sh.id, removeAfter: false })
-                        }
-                      >
-                        仅应用
-                      </button>
-                      <button
-                        type="button"
-                        className="ig-mini-btn danger"
-                        onClick={() => post({ type: 'shelfAction', action: 'delete', id: sh.id })}
-                      >
-                        删除
-                      </button>
-                    </div>
-                    {isExp && (
-                      <div style={{ marginTop: 6, paddingLeft: 12 }}>
-                        <FileTree
-                          files={sh.files}
-                          groupByDirectory={false}
-                          onSelectFile={() => {}}
-                          onDoubleClickFile={(f, idx) =>
-                            post({
-                              type: 'openShelfDiff',
-                              shelfId: sh.id,
-                              file: f,
-                              files: sh.files,
                               activeIndex: idx,
                             })
                           }
@@ -1173,17 +1499,19 @@ export const CommitPanelApp: React.FC = () => {
             value={stashMsg}
             onChange={(e) => setStashMsg(e.target.value)}
           />
-          <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer' }}>
             <input
               type="checkbox"
+              className="ig-checkbox"
               checked={stashIncludeUntracked}
               onChange={(e) => setStashIncludeUntracked(e.target.checked)}
             />
             <span>包含未跟踪的文件 (-u)</span>
           </label>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer' }}>
             <input
               type="checkbox"
+              className="ig-checkbox"
               checked={stashKeepIndex}
               onChange={(e) => setStashKeepIndex(e.target.checked)}
             />

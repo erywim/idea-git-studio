@@ -303,3 +303,45 @@ export const IconExternal: React.FC<IconProps> = ({ size = 14, className, color 
     <path d="M9.5 2.5H13.5V6.5M13.5 2.5L7.5 8.5M11.5 9V12.5C11.5 13.05 11.05 13.5 10.5 13.5H3.5C2.95 13.5 2.5 13.05 2.5 12.5V5.5C2.5 4.95 2.95 4.5 3.5 4.5H7" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 );
+
+/** Dual circular arrows refresh icon matching JetBrains Commit toolbar */
+export const IconRefreshDual: React.FC<IconProps> = ({ size = 15, className, color }) => (
+  <svg {...base(size, className, color)}>
+    <path d="M3.2 7.5A4.8 4.8 0 0 1 11.5 4.3M11.8 2.4V4.7H9.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+    <path d="M12.8 8.5A4.8 4.8 0 0 1 4.5 11.7M4.2 13.6V11.3H6.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
+/** Shelve / tray download icon matching JetBrains Commit toolbar */
+export const IconShelve: React.FC<IconProps> = ({ size = 15, className, color }) => (
+  <svg {...base(size, className, color)}>
+    <path d="M8 2.6V10M8 10L5.3 7.3M8 10L10.7 7.3" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+    <path d="M2.6 10.2V12C2.6 12.7 3.15 13.25 3.85 13.25H12.15C12.85 13.25 13.4 12.7 13.4 12V10.2" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
+/** Filled warning triangle with exclamation mark for Rebase / Merge operation banner */
+export const IconWarningTriangle: React.FC<IconProps> = ({ size = 15, className, color = '#eab308' }) => (
+  <svg {...base(size, className, color)}>
+    <path
+      d="M7.15 2.55C7.53 1.88 8.47 1.88 8.85 2.55L14.2 12.05C14.57 12.71 14.09 13.5 13.34 13.5H2.66C1.91 13.5 1.43 12.71 1.8 12.05L7.15 2.55Z"
+      fill="currentColor"
+    />
+    <path d="M8 6V9.2" stroke="#1e1f22" strokeWidth="1.5" strokeLinecap="round" />
+    <circle cx="8" cy="11.4" r="0.85" fill="#1e1f22" />
+  </svg>
+);
+
+/** Double right chevron (>>) for Continue Rebase/Merge button */
+export const IconDoubleChevronRight: React.FC<IconProps> = ({ size = 14, className, color }) => (
+  <svg {...base(size, className, color)}>
+    <path d="M4 4.2L7.8 8L4 11.8M8.4 4.2L12.2 8L8.4 11.8" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
+/** Crisp check icon for popover menus */
+export const IconCheck: React.FC<IconProps> = ({ size = 13, className, color }) => (
+  <svg {...base(size, className, color)}>
+    <path d="M3 8.3L6.3 11.6L13 4.6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);

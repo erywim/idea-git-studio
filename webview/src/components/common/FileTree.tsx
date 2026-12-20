@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import type { ChangedFile } from '@protocol/messages';
+import type { ChangedFile, FileStatusCode } from '@protocol/messages';
 import { buildFileTree, collectFilePaths, collectFolderIds, type FileTreeNode } from '../../utils/fileTree';
-import { IconChevronDown, IconChevronRight, IconFile, IconFolder } from '../icons/IdeaIcons';
+import { FileTypeIcon } from '../icons/FileTypeIcon';
+import { IconChevronDown, IconChevronRight, IconFolder } from '../icons/IdeaIcons';
 
 interface FileTreeProps {
   files: ChangedFile[];
@@ -19,7 +20,21 @@ interface FileTreeProps {
   emptyText?: string;
   expandSignal?: number;
   collapseSignal?: number;
+  variant?: 'default' | 'commit';
+  showStatusBadge?: boolean;
+  formatFileCount?: (count: number) => string;
 }
+
+const STATUS_TOOLTIPS: Record<FileStatusCode, string> = {
+  M: '已修改 (Modified)',
+  A: '已新增 (Added)',
+  D: '已删除 (Deleted)',
+  R: '已重命名 (Renamed)',
+  C: '已复制 (Copied)',
+  T: '类型变更 (Type Changed)',
+  U: '合并冲突 (Conflicted)',
+  '?': '未跟踪 (Untracked)',
+};
 
 export const FileTree: React.FC<FileTreeProps> = ({
   files,
@@ -37,7 +52,13 @@ export const FileTree: React.FC<FileTreeProps> = ({
   emptyText = '没有更改的文件',
   expandSignal,
   collapseSignal,
+  variant = 'default',
+  showStatusBadge,
+  formatFileCount,
 }) => {
+  const isCommitVariant = variant === 'commit';
+  const displayStatusBadge = showStatusBadge ?? isCommitVariant;
+
   const tree = useMemo(
     () => buildFileTree(files, { groupByDirectory, compactMiddlePackages }),
     [files, groupByDirectory, compactMiddlePackages]
@@ -80,7 +101,9 @@ export const FileTree: React.FC<FileTreeProps> = ({
   }
 
   const renderNode = (node: FileTreeNode, depth: number): React.ReactNode => {
-    const indent = 6 + depth * 14;
+    const step = isCommitVariant ? (showCheckboxes ? 20 : 18) : 14;
+    const basePad = isCommitVariant ? 10 : 6;
+    const indent = basePad + depth * step;
 
     if (node.kind === 'folder') {
       const isCollapsed = collapsedIds.has(node.id);
@@ -95,7 +118,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
       return (
         <React.Fragment key={node.id}>
           <div
-            className="ig-tree-row"
+            className="ig-tree-row ig-tree-folder-row"
             style={{ paddingLeft: indent }}
             onClick={() => toggleFolder(node.id)}
           >
@@ -105,6 +128,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
             {showCheckboxes && (
               <input
                 type="checkbox"
+                className="ig-checkbox"
                 checked={allChecked}
                 ref={(el) => {
                   if (el) {
@@ -115,9 +139,11 @@ export const FileTree: React.FC<FileTreeProps> = ({
                 onChange={(e) => onToggleCheck?.(descendantPaths, e.target.checked)}
               />
             )}
-            <IconFolder size={14} color="var(--ig-fg-muted)" />
-            <span className="ig-tree-name">{node.name}</span>
-            <span className="ig-tree-dir-hint">{node.fileCount}</span>
+            <IconFolder size={isCommitVariant ? 15 : 14} color="var(--ig-fg-muted)" />
+            <span className="ig-tree-name ig-tree-folder-name">{node.name}</span>
+            <span className="ig-tree-dir-hint ig-tree-folder-count">
+              {formatFileCount ? formatFileCount(node.fileCount) : node.fileCount}
+            </span>
           </div>
           {!isCollapsed && node.children.map((ch) => renderNode(ch, depth + 1))}
         </React.Fragment>
@@ -129,12 +155,21 @@ export const FileTree: React.FC<FileTreeProps> = ({
     const isSelected = selectedPath === file.path;
     const lastSlash = file.path.lastIndexOf('/');
     const dirHint = !groupByDirectory && lastSlash > 0 ? file.path.slice(0, lastSlash) : '';
+    const fileIndent = isCommitVariant
+      ? groupByDirectory
+        ? (showCheckboxes ? 30 : 28) + depth * step
+        : showCheckboxes
+          ? 28
+          : 26
+      : indent + (groupByDirectory ? 14 : 4);
+
+    const actionsNode = renderFileActions?.(file, idx);
 
     return (
       <div
         key={node.id}
-        className={`ig-tree-row${isSelected ? ' selected' : ''}`}
-        style={{ paddingLeft: indent + (groupByDirectory ? 14 : 4) }}
+        className={`ig-tree-row ig-tree-file-row${isSelected ? ' selected' : ''}`}
+        style={{ paddingLeft: fileIndent }}
         title={file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}
         onClick={() => {
           onSelectFile(file, idx);
@@ -152,12 +187,13 @@ export const FileTree: React.FC<FileTreeProps> = ({
         {showCheckboxes && (
           <input
             type="checkbox"
+            className="ig-checkbox"
             checked={Boolean(checkedPaths?.has(file.path))}
             onClick={(e) => e.stopPropagation()}
             onChange={(e) => onToggleCheck?.([file.path], e.target.checked)}
           />
         )}
-        <IconFile size={13} className={`ig-file-${file.status}`} />
+        <FileTypeIcon fileName={node.name} size={isCommitVariant ? 15 : 14} />
         <span className={`ig-tree-name ig-file-${file.status}`}>{node.name}</span>
         {file.oldPath && (
           <span className="ig-tree-dir-hint">← {file.oldPath.split('/').pop()}</span>
@@ -170,11 +206,23 @@ export const FileTree: React.FC<FileTreeProps> = ({
           {file.deletions !== undefined && file.deletions > 0 && (
             <span className="ig-stat-del">-{file.deletions}</span>
           )}
-          {renderFileActions?.(file, idx)}
+          {actionsNode && <span className="ig-tree-row-actions">{actionsNode}</span>}
+          {displayStatusBadge && (
+            <span
+              className={`ig-tree-status-badge ig-file-${file.status}`}
+              title={STATUS_TOOLTIPS[file.status]}
+            >
+              {file.status}
+            </span>
+          )}
         </span>
       </div>
     );
   };
 
-  return <div className="ig-file-tree">{tree.map((node) => renderNode(node, 0))}</div>;
+  return (
+    <div className={`ig-file-tree${isCommitVariant ? ' ig-file-tree-commit' : ''}`}>
+      {tree.map((node) => renderNode(node, 0))}
+    </div>
+  );
 };
