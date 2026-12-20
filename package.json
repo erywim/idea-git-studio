@@ -2,7 +2,7 @@
   "name": "idea-git-for-vscode",
   "displayName": "IDEA Git for VS Code",
   "description": "JetBrains-style Git workflow for VS Code (IntelliJ IDEA, WebStorm, PyCharm, GoLand, CLion): Git Log & Graph, Commit panel, Diff viewer, Three-pane Merge Editor, and Git Blame.",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "publisher": "erywim",
   "license": "MIT",
   "repository": {

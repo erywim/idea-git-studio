@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.2
+
+- Sync Marketplace listing metadata, keywords, description, and README with universal JetBrains IDE branding (IntelliJ IDEA, WebStorm, PyCharm, GoLand, CLion, Android Studio).
+
 ## 1.0.1
 
 - Fix extension Marketplace icon (`media/icon.png`) so it renders full-bleed at 256×256 without top-left offset.
