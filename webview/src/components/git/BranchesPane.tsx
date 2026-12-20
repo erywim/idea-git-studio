@@ -1,7 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import type { BranchInfo, TagInfo } from '@protocol/messages';
 import {
-  IconArrowDown,
   IconBranch,
   IconChevronDown,
   IconChevronLeft,
@@ -16,6 +15,7 @@ import {
   IconIncomingArrow,
   IconOutgoingArrow,
   IconPlus,
+  IconPull,
   IconRefTag,
   IconSearch,
   IconSettings,
@@ -405,7 +405,7 @@ export const BranchesPane: React.FC<BranchesPaneProps> = ({
           title={selectedBranch ? `更新所选分支 (${selectedBranch.name})` : '更新所选分支'}
           onClick={() => selectedBranch && onBranchAction('update', selectedBranch)}
         >
-          <IconArrowDown size={14} />
+          <IconPull size={14} />
         </button>
         <button type="button" className="ig-icon-btn" title="提取所有远程 (Fetch)" onClick={onFetchAll}>
           <IconFetch size={14} />

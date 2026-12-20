@@ -64,15 +64,24 @@ export const IconRefresh: React.FC<IconProps> = ({ size = 14, className, color }
   </svg>
 );
 
-export const IconFetch: React.FC<IconProps> = ({ size = 14, className, color }) => (
+/** Diagonal pull/update arrow (↙) matching IntelliJ IDEA 2025.3 New UI */
+export const IconPull: React.FC<IconProps> = ({ size = 14, className, color }) => (
   <svg {...base(size, className, color)}>
-    <path d="M8 2.5V11M8 11L4.5 7.5M8 11L11.5 7.5M3 13.5H13" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+    <path d="M12.5 3.5L3.5 12.5M3.5 7V12.5H9" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 );
 
+/** Diagonal fetch arrow (↙ over tray line) matching IntelliJ IDEA 2025.3 New UI */
+export const IconFetch: React.FC<IconProps> = ({ size = 14, className, color }) => (
+  <svg {...base(size, className, color)}>
+    <path d="M12.2 2.5L4.2 10.5M4.2 5.8V10.5H8.9M3 13.5H13" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
+/** Diagonal push arrow (↗) matching IntelliJ IDEA 2025.3 New UI */
 export const IconPush: React.FC<IconProps> = ({ size = 14, className, color }) => (
   <svg {...base(size, className, color)}>
-    <path d="M8 13.5V5M8 5L4.5 8.5M8 5L11.5 8.5M3 2.5H13" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+    <path d="M3.5 12.5L12.5 3.5M7 3.5H12.5V9" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 );
 

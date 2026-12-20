@@ -27,13 +27,13 @@ import { SplitPane } from '../common/SplitPane';
 import { applyEditorThemeCss } from '../../utils/editorTheme';
 import { IdeaDiffView } from '../diff/IdeaDiffView';
 import {
-  IconArrowDown,
   IconClose,
   IconCompare,
   IconConsole,
   IconFetch,
   IconHistory,
   IconPlus,
+  IconPull,
   IconPush,
 } from '../icons/IdeaIcons';
 import { BranchCompareTab } from './BranchCompareTab';
@@ -616,7 +616,7 @@ export const GitPanelApp: React.FC = () => {
           title="更新项目 (拉取 / Rebase)..."
           onClick={() => setUpdateModalOpen(true)}
         >
-          <IconArrowDown size={14} />
+          <IconPull size={14} />
         </button>
         <button
           type="button"
