@@ -564,6 +564,12 @@ export const GitPanelApp: React.FC = () => {
       ...(isSingle
         ? [
             {
+              id: 'dropCommit',
+              label: '丢弃提交 (Drop Commit)...',
+              danger: true,
+              onClick: () => post({ type: 'commitAction', action: 'dropCommit', hashes: [row.hash] }),
+            },
+            {
               id: 'interRebase',
               label: '交互式变基从此开始...',
               onClick: () => post({ type: 'loadInteractiveRebase', baseHash: row.hash }),

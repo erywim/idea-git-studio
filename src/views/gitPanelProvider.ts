@@ -1324,6 +1324,31 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
         this.post({ type: 'toast', level: 'info', message: '已撤销提交，更改已回到提交面板。' });
         break;
       }
+      case 'dropCommit': {
+        const shortHash = primary.slice(0, 7);
+        const choice = await vscode.window.showWarningMessage(
+          `确认从历史中丢弃提交 ${shortHash} (Drop Commit) 吗？\n\n•「移除提交并保留更改」：从提交历史中移除，但将该提交的改动还原到工作区。\n•「彻底丢弃提交」：从历史中完全移除该提交（当前未提交的本地更改会自动暂存保护）。`,
+          { modal: true },
+          '移除提交并保留更改',
+          '彻底丢弃提交'
+        );
+        if (!choice) {
+          return;
+        }
+        const keepChanges = choice === '移除提交并保留更改';
+        const res = await this.ops.dropCommit(repoRoot, primary, { keepChanges }, opCb);
+        await this.hooks.onMutated();
+        this.post({
+          type: 'toast',
+          level: res.patchSavedToStash ? 'warning' : 'info',
+          message: keepChanges
+            ? res.patchSavedToStash
+              ? `已移除提交 ${shortHash}，部分改动应用时存在冲突，请检查工作区。`
+              : `已移除提交 ${shortHash}，更改已保留在工作区。`
+            : `已从历史中丢弃提交 ${shortHash}。`,
+        });
+        break;
+      }
       case 'editMessage': {
         const curMsg = await this.cli.exec(['log', '-n', '1', '--format=%B', primary], {
           cwd: repoRoot,

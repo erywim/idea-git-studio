@@ -614,4 +614,57 @@ describe('Edge Cases: Empty Repo, Detached HEAD, Binary Diff, Single-Hunk Revert
     assert.equal(forkPreview.commits[0].subject, 'c2');
     assert.equal(forkPreview.files.some((f) => f.path === 'b.txt'), true);
   });
+
+  it('drops historical commits cleanly both discarding changes and preserving changes in working tree', async () => {
+    const repo = path.join(tmpDir, 'drop-commit-repo');
+    await fs.mkdir(repo, { recursive: true });
+    await cli.exec(['init', '-b', 'main'], { cwd: repo });
+    await cli.exec(['config', 'user.name', 'Test'], { cwd: repo });
+    await cli.exec(['config', 'user.email', 'test@example.com'], { cwd: repo });
+
+    await fs.writeFile(path.join(repo, 'base.txt'), 'base\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: repo });
+    await cli.exec(['commit', '-m', 'c1: base'], { cwd: repo });
+
+    await fs.writeFile(path.join(repo, 'drop-me.txt'), 'to-drop\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: repo });
+    await cli.exec(['commit', '-m', 'c2: drop me'], { cwd: repo });
+    const c2Hash = (await cli.exec(['rev-parse', 'HEAD'], { cwd: repo })).stdout.trim();
+
+    await fs.writeFile(path.join(repo, 'keep-work.txt'), 'keep-change\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: repo });
+    await cli.exec(['commit', '-m', 'c3: drop with keepChanges'], { cwd: repo });
+    const c3Hash = (await cli.exec(['rev-parse', 'HEAD'], { cwd: repo })).stdout.trim();
+
+    await fs.writeFile(path.join(repo, 'top.txt'), 'top\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: repo });
+    await cli.exec(['commit', '-m', 'c4: top'], { cwd: repo });
+
+    // Drop c3 while preserving its changes in working tree
+    await ops.dropCommit(repo, c3Hash, { keepChanges: true });
+    const logAfterKeep = await loadCommitLog(cli, repo, { ...DEFAULT_LOG_FILTER, branchPreset: 'head' }, 10, {
+      headHash: '',
+      remoteNames: new Set(),
+      locale: 'zh-CN',
+    });
+    assert.deepEqual(
+      logAfterKeep.rows.map((r) => r.subject),
+      ['c4: top', 'c2: drop me', 'c1: base']
+    );
+    assert.equal(await fs.readFile(path.join(repo, 'keep-work.txt'), 'utf8'), 'keep-change\n');
+
+    // Clean keep-work.txt, then drop c2 completely
+    await fs.rm(path.join(repo, 'keep-work.txt'), { force: true });
+    await ops.dropCommit(repo, c2Hash, { keepChanges: false });
+    const logAfterDiscard = await loadCommitLog(cli, repo, { ...DEFAULT_LOG_FILTER, branchPreset: 'head' }, 10, {
+      headHash: '',
+      remoteNames: new Set(),
+      locale: 'zh-CN',
+    });
+    assert.deepEqual(
+      logAfterDiscard.rows.map((r) => r.subject),
+      ['c4: top', 'c1: base']
+    );
+    await assert.rejects(() => fs.access(path.join(repo, 'drop-me.txt')));
+  });
 });

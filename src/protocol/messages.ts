@@ -420,7 +420,7 @@ export type GitPanelToExtMessage =
   | { type: 'tagAction'; action: 'checkout' | 'newBranchFrom' | 'delete' | 'push'; tag: TagInfo }
   | { type: 'manageRemotes'; action: 'list' | 'add' | 'edit' | 'remove'; name?: string; url?: string }
   /* Commit operations */
-  | { type: 'commitAction'; action: 'cherryPick' | 'checkoutRevision' | 'revert' | 'undoCommit' | 'editMessage' | 'createPatch' | 'compareWithLocal'; hashes: string[] }
+  | { type: 'commitAction'; action: 'cherryPick' | 'checkoutRevision' | 'revert' | 'undoCommit' | 'dropCommit' | 'editMessage' | 'createPatch' | 'compareWithLocal'; hashes: string[] }
   | { type: 'resetBranch'; hash: string; mode: 'soft' | 'mixed' | 'hard' | 'keep' }
   | { type: 'compareCommits'; baseHash: string; targetHash: string }
   | { type: 'loadInteractiveRebase'; baseHash: string }

@@ -854,6 +854,88 @@ export class GitOperations {
     return msgRes.stdout.trim();
   }
 
+  async dropCommit(
+    repoRoot: string,
+    hash: string,
+    options: { keepChanges: boolean },
+    callbacks: OperationCallbacks = {}
+  ): Promise<{ patchSavedToStash?: boolean }> {
+    const headRes = await this.cli.exec(['rev-parse', 'HEAD'], { cwd: repoRoot, silent: true });
+    const headHash = headRes.stdout.trim();
+
+    const ancestorCheck = await this.cli.exec(['merge-base', '--is-ancestor', hash, 'HEAD'], {
+      cwd: repoRoot,
+      silent: true,
+      allowNonZero: true,
+    });
+    if (ancestorCheck.exitCode !== 0) {
+      throw new Error('只能丢弃当前分支历史中的提交。');
+    }
+
+    const parentsRes = await this.cli.exec(['rev-list', '--parents', '-n', '1', hash], {
+      cwd: repoRoot,
+      silent: true,
+    });
+    const parents = parentsRes.stdout.trim().split(/\s+/).slice(1);
+    if (parents.length === 0) {
+      throw new Error('无法丢弃仓库的初始根提交。');
+    }
+    if (parents.length > 1) {
+      throw new Error('暂不支持直接丢弃合并提交，请使用重置或交互式变基。');
+    }
+    const parentHash = parents[0];
+
+    if (hash === headHash) {
+      if (options.keepChanges) {
+        await this.cli.exec(['reset', '--mixed', 'HEAD~1'], { cwd: repoRoot });
+        return {};
+      }
+      await this.runWithPreservedChanges(
+        repoRoot,
+        `Drop Commit ${hash.slice(0, 7)}`,
+        async () => {
+          await this.cli.exec(['reset', '--hard', 'HEAD~1'], { cwd: repoRoot });
+        },
+        callbacks
+      );
+      return {};
+    }
+
+    let commitPatch = '';
+    if (options.keepChanges) {
+      const diffRes = await this.cli.exec(['diff', '--binary', parentHash, hash], {
+        cwd: repoRoot,
+        silent: true,
+      });
+      commitPatch = diffRes.stdout;
+    }
+
+    await this.runWithPreservedChanges(
+      repoRoot,
+      `Drop Commit ${hash.slice(0, 7)}`,
+      async () => {
+        await this.cli.exec(['rebase', '--onto', parentHash, hash], { cwd: repoRoot });
+      },
+      callbacks
+    );
+
+    if (options.keepChanges && commitPatch.trim()) {
+      const applyRes = await this.cli.execWithStdin(['apply', '--3way', '-'], commitPatch, {
+        cwd: repoRoot,
+        allowNonZero: true,
+      });
+      if (applyRes.exitCode !== 0) {
+        await this.cli.execWithStdin(['apply', '--reject', '-'], commitPatch, {
+          cwd: repoRoot,
+          allowNonZero: true,
+        });
+        return { patchSavedToStash: true };
+      }
+    }
+
+    return {};
+  }
+
   async amendCommitMessage(repoRoot: string, newMessage: string): Promise<void> {
     await this.cli.execWithStdin(['commit', '--amend', '--only', '-F', '-'], newMessage, {
       cwd: repoRoot,
