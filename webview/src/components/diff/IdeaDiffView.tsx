@@ -45,7 +45,7 @@ type RenderBlock =
 
 const GUTTER_WIDTH = 28;
 const COLLAPSE_BAR_HEIGHT = 24;
-const CONTEXT_PADDING = 3;
+const CONTEXT_PADDING = 5;
 const MIN_COLLAPSE_SIZE = 7;
 
 export const IdeaDiffView: React.FC<IdeaDiffViewProps> = ({
