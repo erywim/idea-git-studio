@@ -248,6 +248,24 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
 
   private async handleMessage(msg: CommitPanelToExtMessage): Promise<void> {
     const repo = this.repoManager.getActiveRepo();
+    const isTrackedAsyncOp =
+      msg.type === 'refresh' ||
+      msg.type === 'pull' ||
+      msg.type === 'push' ||
+      msg.type === 'commit' ||
+      msg.type === 'rollbackFiles' ||
+      msg.type === 'deleteUntracked' ||
+      msg.type === 'stashCreate' ||
+      msg.type === 'stashAction' ||
+      msg.type === 'shelfCreate' ||
+      msg.type === 'shelfAction' ||
+      msg.type === 'shelfImportPatch' ||
+      msg.type === 'operationControl' ||
+      msg.type === 'resolveConflictSide';
+
+    if (isTrackedAsyncOp) {
+      this.post({ type: 'loading', busy: true });
+    }
 
     try {
       switch (msg.type) {
@@ -783,6 +801,10 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
         vscode.window.showErrorMessage(`IDEA Git: ${text}`);
       }
       await this.hooks.onMutated();
+    } finally {
+      if (isTrackedAsyncOp) {
+        this.post({ type: 'loading', busy: false });
+      }
     }
   }
 

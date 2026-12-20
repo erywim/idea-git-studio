@@ -343,6 +343,7 @@ export interface FileHistoryPayload {
   tabId: string;
   repoId: string;
   path: string;
+  upToHash?: string;
   startLine?: number;
   endLine?: number;
   commits: LogRow[];
@@ -400,7 +401,7 @@ export type GitPanelToExtMessage =
   | { type: 'openFile'; path: string }
   | { type: 'openRepoVersion'; hash: string; path: string }
   | { type: 'showFileHistory'; path: string }
-  | { type: 'loadFileHistory'; tabId: string; path: string; startLine?: number; endLine?: number; limit: number }
+  | { type: 'loadFileHistory'; tabId: string; path: string; upToHash?: string; startLine?: number; endLine?: number; limit: number }
   | { type: 'toggleBlame'; path: string }
   | { type: 'copyText'; text: string; label?: string }
   | { type: 'openOnRemote'; kind: 'commit' | 'branch' | 'file'; value: string }
@@ -502,6 +503,7 @@ export type ExtToCommitPanelMessage =
   | { type: 'embeddedDiffLoaded'; diff: DiffFilePayload | null }
   | { type: 'prefillCommitMessage'; message: string }
   | { type: 'openConflictsModal' }
+  | { type: 'loading'; busy: boolean }
   | { type: 'toast'; level: 'info' | 'warning' | 'error'; message: string };
 
 /* ================= Messages: Standalone Diff Viewer ================= */

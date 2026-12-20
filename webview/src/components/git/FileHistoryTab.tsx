@@ -7,8 +7,9 @@ import type {
   LogRow,
 } from '@protocol/messages';
 import { SplitPane } from '../common/SplitPane';
+import type { ContextMenuEntry } from '../common/ContextMenu';
 import { IdeaDiffView } from '../diff/IdeaDiffView';
-import { IconDiff, IconFile, IconRefresh } from '../icons/IdeaIcons';
+import { IconDiff, IconFile, IconRefresh, IconTarget } from '../icons/IdeaIcons';
 
 interface FileHistoryTabProps {
   history: FileHistoryPayload | null;
@@ -19,6 +20,9 @@ interface FileHistoryTabProps {
   onOpenStandaloneDiff: (commit: LogRow) => void;
   onOpenFile: (path: string) => void;
   onOpenRepoVersion: (hash: string, path: string) => void;
+  onShowInGitLog: (hash: string) => void;
+  onCopyHash: (hash: string) => void;
+  onOpenContextMenu: (x: number, y: number, items: ContextMenuEntry[]) => void;
   onRefresh: () => void;
 }
 
@@ -31,6 +35,9 @@ export const FileHistoryTab: React.FC<FileHistoryTabProps> = ({
   onOpenStandaloneDiff,
   onOpenFile,
   onOpenRepoVersion,
+  onShowInGitLog,
+  onCopyHash,
+  onOpenContextMenu,
   onRefresh,
 }) => {
   const [selectedHash, setSelectedHash] = useState<string>('');
@@ -51,10 +58,19 @@ export const FileHistoryTab: React.FC<FileHistoryTabProps> = ({
       <div className="ig-details-toolbar">
         <span style={{ fontSize: 12, fontWeight: 500, padding: '0 6px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {history
-            ? `${history.path}${history.startLine ? ` (第 ${history.startLine}-${history.endLine} 行)` : ''}`
+            ? `${history.path}${history.upToHash ? ` @ ${history.upToHash.slice(0, 7)}` : ''}${history.startLine ? ` (第 ${history.startLine}-${history.endLine} 行)` : ''}`
             : '正在加载文件历史...'}
         </span>
         <div style={{ flex: 1 }} />
+        <button
+          type="button"
+          className="ig-icon-btn"
+          disabled={!selectedCommit}
+          title="在 Git 日志中定位 (Show in Git Log)"
+          onClick={() => selectedCommit && onShowInGitLog(selectedCommit.hash)}
+        >
+          <IconTarget />
+        </button>
         <button
           type="button"
           className="ig-icon-btn"
@@ -94,6 +110,34 @@ export const FileHistoryTab: React.FC<FileHistoryTabProps> = ({
                   onLoadDiff(c, whitespace);
                 }}
                 onDoubleClick={() => onOpenStandaloneDiff(c)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setSelectedHash(c.hash);
+                  onLoadDiff(c, whitespace);
+                  onOpenContextMenu(e.clientX, e.clientY, [
+                    {
+                      id: 'showInLog',
+                      label: '在 Git 日志中定位 (Show in Git Log)',
+                      onClick: () => onShowInGitLog(c.hash),
+                    },
+                    {
+                      id: 'diff',
+                      label: '独立标签页打开差异',
+                      onClick: () => onOpenStandaloneDiff(c),
+                    },
+                    {
+                      id: 'repoVer',
+                      label: `打开此版本文件 (${c.shortHash})`,
+                      onClick: () => history && onOpenRepoVersion(c.hash, history.path),
+                    },
+                    { type: 'separator' },
+                    {
+                      id: 'copyHash',
+                      label: '复制完整提交哈希',
+                      onClick: () => onCopyHash(c.hash),
+                    },
+                  ]);
+                }}
               >
                 <span className="ig-commit-hash" style={{ width: 66, paddingLeft: 0 }}>
                   {c.shortHash}

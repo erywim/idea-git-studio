@@ -86,7 +86,7 @@ type PanelTab =
   | { id: string; kind: 'log'; title: string; filter: LogFilter; limit: number }
   | { id: 'worktrees'; kind: 'worktrees'; title: string }
   | { id: 'console'; kind: 'console'; title: string }
-  | { id: string; kind: 'history'; title: string; path: string; startLine?: number; endLine?: number }
+  | { id: string; kind: 'history'; title: string; path: string; upToHash?: string; startLine?: number; endLine?: number }
   | { id: string; kind: 'compare'; title: string; baseBranch: string; targetBranch: string };
 
 interface LogTabData {
@@ -143,6 +143,10 @@ export const GitPanelApp: React.FC = () => {
 
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [toast, setToast] = useState<{ level: 'info' | 'warning' | 'error'; message: string } | null>(null);
+  const [globalBusy, setGlobalBusy] = useState(false);
+  const [showProgressBar, setShowProgressBar] = useState(false);
+  const progressStartRef = useRef<number>(0);
+  const progressHideTimerRef = useRef<number | undefined>(undefined);
   const [diffWhitespace, setDiffWhitespace] = useState<DiffWhitespaceMode>('none');
 
   // Modals state
@@ -169,14 +173,25 @@ export const GitPanelApp: React.FC = () => {
     post({ type: 'updatePreferences', patch });
   }, []);
 
-  const openFileHistoryTab = useCallback((filePath: string, startLine?: number, endLine?: number) => {
-    const id = `history:${filePath}:${startLine ?? ''}:${endLine ?? ''}`;
-    const shortName = filePath.split('/').pop() || filePath;
-    const title = startLine ? `历史: ${shortName} (${startLine}-${endLine})` : `历史: ${shortName}`;
-    setTabs((prev) => (prev.some((t) => t.id === id) ? prev : [...prev, { id, kind: 'history', title, path: filePath, startLine, endLine }]));
-    setActiveTabId(id);
-    post({ type: 'loadFileHistory', tabId: id, path: filePath, startLine, endLine, limit: 300 });
-  }, []);
+  const openFileHistoryTab = useCallback(
+    (filePath: string, startLine?: number, endLine?: number, upToHash?: string) => {
+      const id = `history:${filePath}:${upToHash ?? ''}:${startLine ?? ''}:${endLine ?? ''}`;
+      const shortName = filePath.split('/').pop() || filePath;
+      const title = upToHash
+        ? `历史: ${shortName} @ ${upToHash.slice(0, 7)}`
+        : startLine
+          ? `历史: ${shortName} (${startLine}-${endLine})`
+          : `历史: ${shortName}`;
+      setTabs((prev) =>
+        prev.some((t) => t.id === id)
+          ? prev
+          : [...prev, { id, kind: 'history', title, path: filePath, upToHash, startLine, endLine }]
+      );
+      setActiveTabId(id);
+      post({ type: 'loadFileHistory', tabId: id, path: filePath, upToHash, startLine, endLine, limit: 300 });
+    },
+    []
+  );
 
   const openCompareTab = useCallback((baseBranch: string, targetBranch: string) => {
     const id = `compare:${baseBranch}..${targetBranch}`;
@@ -349,6 +364,8 @@ export const GitPanelApp: React.FC = () => {
               const cur = prev[msg.tabId!] ?? emptyTabData();
               return { ...prev, [msg.tabId!]: { ...cur, loading: msg.busy } };
             });
+          } else {
+            setGlobalBusy(msg.busy);
           }
           break;
         case 'toast':
@@ -368,6 +385,23 @@ export const GitPanelApp: React.FC = () => {
   // Auto-load embedded diff when showDiffPreview is on and selectedFile changes
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
   const activeLogData = activeTab.kind === 'log' ? (logDataMap[activeTab.id] ?? emptyTabData()) : null;
+  const isAnyLoading = globalBusy || Boolean(activeLogData?.loading) || worktreesLoading;
+
+  useEffect(() => {
+    if (isAnyLoading) {
+      window.clearTimeout(progressHideTimerRef.current);
+      if (!showProgressBar) {
+        progressStartRef.current = Date.now();
+        setShowProgressBar(true);
+      }
+      return;
+    }
+    if (showProgressBar) {
+      const elapsed = Date.now() - progressStartRef.current;
+      const remain = Math.max(0, 450 - elapsed);
+      progressHideTimerRef.current = window.setTimeout(() => setShowProgressBar(false), remain);
+    }
+  }, [isAnyLoading, showProgressBar]);
 
   useEffect(() => {
     if (
@@ -725,6 +759,13 @@ export const GitPanelApp: React.FC = () => {
         </button>
       </div>
 
+      {/* IDEA-style Top Indeterminate Progress Bar */}
+      {showProgressBar && (
+        <div className="ig-progress-track" aria-label="正在执行 Git 操作">
+          <div className="ig-progress-bar" />
+        </div>
+      )}
+
       {/* Active Merge / Rebase / Cherry-pick Operation Banner */}
       {activeRepo?.operationState && (
         <div className="ig-op-banner">
@@ -823,11 +864,18 @@ export const GitPanelApp: React.FC = () => {
             }
             onOpenFile={(p) => post({ type: 'openFile', path: p })}
             onOpenRepoVersion={(hash, p) => post({ type: 'openRepoVersion', hash, path: p })}
+            onShowInGitLog={(hash) => {
+              setActiveTabId('log-1');
+              navigateToHashOrRef('log-1', hash);
+            }}
+            onCopyHash={(hash) => post({ type: 'copyText', text: hash, label: '提交哈希' })}
+            onOpenContextMenu={(x, y, items) => setContextMenu({ x, y, items })}
             onRefresh={() =>
               post({
                 type: 'loadFileHistory',
                 tabId: activeTab.id,
                 path: activeTab.path,
+                upToHash: activeTab.upToHash,
                 startLine: activeTab.startLine,
                 endLine: activeTab.endLine,
                 limit: 300,
@@ -923,6 +971,7 @@ export const GitPanelApp: React.FC = () => {
                 onOpenFile={(p) => post({ type: 'openFile', path: p })}
                 onOpenRepoVersion={(hash, p) => post({ type: 'openRepoVersion', hash, path: p })}
                 onShowFileHistory={(p) => openFileHistoryTab(p)}
+                onShowFileHistoryUpTo={(hash, p) => openFileHistoryTab(p, undefined, undefined, hash)}
                 onToggleBlame={(p) => post({ type: 'toggleBlame', path: p })}
                 onRevertFileChanges={(hash, p) =>
                   post({ type: 'fileCommitAction', action: 'revertChanges', hash, path: p })

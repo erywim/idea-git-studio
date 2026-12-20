@@ -270,6 +270,21 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
 
   private async handleMessage(msg: GitPanelToExtMessage): Promise<void> {
     const repo = this.repoManager.getActiveRepo();
+    const isTrackedAsyncOp =
+      msg.type === 'fetchAll' ||
+      msg.type === 'pullCurrent' ||
+      msg.type === 'executePush' ||
+      msg.type === 'branchAction' ||
+      msg.type === 'commitAction' ||
+      msg.type === 'resetBranch' ||
+      msg.type === 'createBranch' ||
+      msg.type === 'executeInteractiveRebase' ||
+      msg.type === 'operationControl' ||
+      msg.type === 'worktreeAction';
+
+    if (isTrackedAsyncOp) {
+      this.post({ type: 'loading', busy: true });
+    }
 
     try {
       switch (msg.type) {
@@ -382,6 +397,7 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
             locale: this.stateService.getLocale(),
             currentUserEmail: snap?.repo.currentUserEmail,
             currentUserName: snap?.repo.currentUserName,
+            upToHash: msg.upToHash,
             startLine: msg.startLine,
             endLine: msg.endLine,
           });
@@ -391,6 +407,7 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
               tabId: msg.tabId,
               repoId: repo.id,
               path: msg.path,
+              upToHash: msg.upToHash,
               startLine: msg.startLine,
               endLine: msg.endLine,
               commits: rows,
@@ -841,6 +858,10 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
         vscode.window.showErrorMessage(`IDEA Git: ${text}`);
       }
       await this.hooks.onMutated();
+    } finally {
+      if (isTrackedAsyncOp) {
+        this.post({ type: 'loading', busy: false });
+      }
     }
   }
 

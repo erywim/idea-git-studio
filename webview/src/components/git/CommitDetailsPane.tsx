@@ -25,6 +25,7 @@ interface CommitDetailsPaneProps {
   onOpenFile: (path: string) => void;
   onOpenRepoVersion: (hash: string, path: string) => void;
   onShowFileHistory: (path: string) => void;
+  onShowFileHistoryUpTo?: (hash: string, path: string) => void;
   onToggleBlame: (path: string) => void;
   onRevertFileChanges: (hash: string, path: string) => void;
   onCherryPickFileChanges: (hash: string, path: string) => void;
@@ -54,6 +55,7 @@ export const CommitDetailsPane: React.FC<CommitDetailsPaneProps> = ({
   onOpenFile,
   onOpenRepoVersion,
   onShowFileHistory,
+  onShowFileHistoryUpTo,
   onToggleBlame,
   onRevertFileChanges,
   onCherryPickFileChanges,
@@ -113,6 +115,15 @@ export const CommitDetailsPane: React.FC<CommitDetailsPaneProps> = ({
         onClick: () => onOpenRepoVersion(primaryHash, file.path),
       },
       { id: 'history', label: '显示文件历史', onClick: () => onShowFileHistory(file.path) },
+      ...(onShowFileHistoryUpTo && primaryHash
+        ? [
+            {
+              id: 'historyUpTo',
+              label: '截至此提交的文件历史 (History Up to Here)',
+              onClick: () => onShowFileHistoryUpTo(primaryHash, file.path),
+            },
+          ]
+        : []),
       { id: 'blame', label: '使用 Git Blame 注解', onClick: () => onToggleBlame(file.path) },
       { type: 'separator' },
       {

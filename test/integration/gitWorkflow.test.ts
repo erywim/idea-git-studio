@@ -87,6 +87,15 @@ describe('Real Git Repository Integration Workflows', () => {
       locale: 'zh-CN',
     });
     assert.equal(history.rows.length, 2);
+
+    const historyUpToFirst = await loadFileHistory(cli, repoRoot, 'app.ts', 50, {
+      headHash: snap.repo.headHash,
+      remoteNames: new Set(),
+      locale: 'zh-CN',
+      upToHash: history.rows[1].hash,
+    });
+    assert.equal(historyUpToFirst.rows.length, 1);
+    assert.equal(historyUpToFirst.rows[0].hash, history.rows[1].hash);
   });
 
   it('supports branch creation, compare, merge conflicts -> 3-way merge, stash, shelf, and undo commit', async () => {

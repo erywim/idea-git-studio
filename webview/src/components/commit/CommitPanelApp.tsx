@@ -106,6 +106,10 @@ export const CommitPanelApp: React.FC = () => {
 
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [toast, setToast] = useState<{ level: 'info' | 'warning' | 'error'; message: string } | null>(null);
+  const [opBusy, setOpBusy] = useState(false);
+  const [showProgressBar, setShowProgressBar] = useState(false);
+  const progressStartRef = useRef<number>(0);
+  const progressHideTimerRef = useRef<number | undefined>(undefined);
   const toastTimerRef = useRef<number | undefined>(undefined);
 
   const isEn = language === 'en';
@@ -176,6 +180,9 @@ export const CommitPanelApp: React.FC = () => {
           setActiveTab('commit');
           setConflictsModalOpen(true);
           break;
+        case 'loading':
+          setOpBusy(msg.busy);
+          break;
         case 'toast':
           showToast(msg.level, msg.message);
           break;
@@ -188,6 +195,22 @@ export const CommitPanelApp: React.FC = () => {
   }, []);
 
   // Combined tracked changed files for IDEA Changelist mode
+  useEffect(() => {
+    if (opBusy) {
+      window.clearTimeout(progressHideTimerRef.current);
+      if (!showProgressBar) {
+        progressStartRef.current = Date.now();
+        setShowProgressBar(true);
+      }
+      return;
+    }
+    if (showProgressBar) {
+      const elapsed = Date.now() - progressStartRef.current;
+      const remain = Math.max(0, 450 - elapsed);
+      progressHideTimerRef.current = window.setTimeout(() => setShowProgressBar(false), remain);
+    }
+  }, [opBusy, showProgressBar]);
+
   const combinedTrackedFiles = useMemo(() => {
     if (!status) {
       return [];
@@ -529,6 +552,12 @@ export const CommitPanelApp: React.FC = () => {
           </select>
         )}
       </div>
+
+      {showProgressBar && (
+        <div className="ig-progress-track" aria-label="正在执行 Git 操作">
+          <div className="ig-progress-bar" />
+        </div>
+      )}
 
       {/* Operation Banner (Rebase / Merge / Cherry-pick in progress) */}
       {opState && (

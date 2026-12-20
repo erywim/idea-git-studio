@@ -384,6 +384,7 @@ export async function loadFileHistory(
     locale: Locale;
     currentUserEmail?: string;
     currentUserName?: string;
+    upToHash?: string;
     startLine?: number;
     endLine?: number;
   }
@@ -393,7 +394,13 @@ export async function loadFileHistory(
 
   if (options.startLine !== undefined && options.endLine !== undefined) {
     args.push('--no-patch', `-L`, `${options.startLine},${options.endLine}:${filePath}`);
+    if (options.upToHash) {
+      args.push(options.upToHash);
+    }
   } else {
+    if (options.upToHash) {
+      args.push(options.upToHash);
+    }
     args.push('--follow', '--', filePath);
   }
 
