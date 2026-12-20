@@ -1,7 +1,7 @@
 {
   "name": "idea-git-for-vscode",
   "displayName": "IDEA Git for VS Code",
-  "description": "IntelliJ IDEA 2025.3 Git tool window, Commit panel, Diff viewer, Three-pane Merge Editor, File History, and Git Blame for VS Code.",
+  "description": "JetBrains-style Git workflow for VS Code (IntelliJ IDEA, WebStorm, PyCharm, GoLand, CLion): Git Log & Graph, Commit panel, Diff viewer, Three-pane Merge Editor, and Git Blame.",
   "version": "1.0.1",
   "publisher": "erywim",
   "license": "MIT",
@@ -27,9 +27,14 @@
   ],
   "keywords": [
     "git",
+    "jetbrains",
     "intellij",
     "idea",
-    "jetbrains",
+    "webstorm",
+    "pycharm",
+    "goland",
+    "clion",
+    "android-studio",
     "git-log",
     "git-graph",
     "diff",
@@ -355,7 +360,7 @@
             "left"
           ],
           "default": "right",
-          "description": "提交日志中分支/标签徽章的对齐位置（IDEA 2025 默认右对齐）。"
+          "description": "提交日志中分支/标签徽章的对齐位置（JetBrains 新 UI 默认右对齐）。"
         },
         "ideaGit.compactRefs": {
           "type": "boolean",

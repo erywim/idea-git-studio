@@ -6,7 +6,7 @@
 
 ## 1.0.0
 
-- Complete IntelliJ IDEA 2025.3 Git tool window replica (Branches pane, Vertical toolbar, Commit Graph & Log table, Multi-filter bar, Changed Files tree, Commit Details, Multi-log tabs, Console tab, File History tab, Branch Compare tab).
+- Complete JetBrains-style Git tool window (inspired by IntelliJ IDEA, WebStorm, PyCharm, GoLand, and CLion New UI): Branches pane, Vertical toolbar, Commit Graph & Log table, Multi-filter bar, Changed Files tree, Commit Details, Multi-log tabs, Console tab, File History tab, Branch Compare tab.
 - IDEA-style Side-by-Side & Unified Diff Viewer with SVG Bezier hunk connectors, word-level intra-line diff, syntax highlighting, collapsible unchanged regions, whitespace modes, hunk actions, and 1-click VS Code native diff fallback.
 - Three-Pane Merge Editor (Yours | Editable Result | Theirs) with one-click Apply All Non-Conflicting Changes.
 - IDEA Commit tool window with Changelists & Staging modes, Amend, Sign-off, Commit Message History, Stash viewer, Patch-based Shelf, and Patch export/apply.

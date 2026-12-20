@@ -549,7 +549,7 @@ export const LogToolbar: React.FC<LogToolbarProps> = ({
           }
         >
           <span>{preferences.refBadgePosition === 'right' ? '✓' : ' '}</span>
-          <span>分支标签右对齐 (IDEA 2025 默认)</span>
+          <span>分支标签右对齐 (JetBrains 默认)</span>
         </button>
         <button
           type="button"
