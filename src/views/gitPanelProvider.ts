@@ -121,7 +121,7 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
     this.sendOrQueue({ type: 'focusCommit', hash });
   }
 
-  async openPushDialog(): Promise<void> {
+  async openPushDialog(override?: { remoteName?: string; remoteBranch?: string }): Promise<void> {
     await this.reveal();
     const repo = this.repoManager.getActiveRepo();
     if (!repo) {
@@ -136,7 +136,7 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
       return;
     }
     const remoteNames = new Set(snap.remotes.map((r) => r.name));
-    const preview = await this.ops.getPushPreview(repo.id, repo.rootPath, remoteNames);
+    const preview = await this.ops.getPushPreview(repo.id, repo.rootPath, remoteNames, override);
     this.sendOrQueue({ type: 'pushPreviewLoaded', preview });
   }
 
@@ -478,7 +478,23 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
           break;
         }
         case 'openPushDialog': {
-          await this.openPushDialog();
+          await this.openPushDialog(
+            msg.remoteName || msg.remoteBranch
+              ? { remoteName: msg.remoteName, remoteBranch: msg.remoteBranch }
+              : undefined
+          );
+          break;
+        }
+        case 'loadPushCommitFiles': {
+          if (!repo) {
+            return;
+          }
+          const details = await loadCommitDetails(this.cli, repo.rootPath, [msg.hash], new Set());
+          this.post({
+            type: 'pushCommitFilesLoaded',
+            hash: msg.hash,
+            files: details?.files ?? [],
+          });
           break;
         }
         case 'executePush': {

@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import type { InteractiveRebaseEntry, PushPreviewPayload, RemoteInfo } from '@protocol/messages';
+import type { ChangedFile, InteractiveRebaseEntry, PushPreviewPayload, RemoteInfo } from '@protocol/messages';
+import { FileTree } from '../common/FileTree';
 import { Modal } from '../common/Modal';
-import { IconArrowDown, IconArrowUp, IconTrash } from '../icons/IdeaIcons';
+import { SplitPane } from '../common/SplitPane';
+import { IconArrowDown, IconArrowUp, IconFolder, IconTrash } from '../icons/IdeaIcons';
 
 /* ==================== Update Project (Pull / Rebase) Modal ==================== */
 
@@ -297,7 +299,16 @@ export const InteractiveRebaseModal: React.FC<{
 
 export const PushDialogModal: React.FC<{
   preview: PushPreviewPayload | null;
+  commitFilesCache: Record<string, ChangedFile[]>;
+  groupFilesByDirectory: boolean;
   onClose: () => void;
+  onChangeTarget: (remoteName: string, remoteBranch: string) => void;
+  onRequestCommitFiles: (hash: string) => void;
+  onOpenFileDiff: (
+    files: ChangedFile[],
+    activeIndex: number,
+    commitHash?: string
+  ) => void;
   onPush: (opts: {
     localBranch: string;
     remoteName: string;
@@ -305,25 +316,70 @@ export const PushDialogModal: React.FC<{
     forceWithLease: boolean;
     pushTags: boolean;
   }) => void;
-}> = ({ preview, onClose, onPush }) => {
+}> = ({
+  preview,
+  commitFilesCache,
+  groupFilesByDirectory,
+  onClose,
+  onChangeTarget,
+  onRequestCommitFiles,
+  onOpenFileDiff,
+  onPush,
+}) => {
+  const [remoteName, setRemoteName] = useState(preview?.remoteName ?? 'origin');
   const [remoteBranch, setRemoteBranch] = useState(preview?.remoteBranch ?? '');
   const [forceWithLease, setForceWithLease] = useState(false);
   const [pushTags, setPushTags] = useState(false);
+  const [selectedCommitHash, setSelectedCommitHash] = useState<string | null>(null);
+  const [treeGrouped, setTreeGrouped] = useState(groupFilesByDirectory);
 
   useEffect(() => {
-    setRemoteBranch(preview?.remoteBranch ?? '');
-    setForceWithLease(false);
-    setPushTags(false);
-  }, [preview]);
+    if (!preview) {
+      return;
+    }
+    setRemoteName(preview.remoteName);
+    setRemoteBranch(preview.remoteBranch);
+    setSelectedCommitHash(null);
+  }, [preview?.localBranch, preview?.remoteName, preview?.remoteBranch]);
+
+  useEffect(() => {
+    if (!preview) {
+      setForceWithLease(false);
+      setPushTags(false);
+    }
+  }, [Boolean(preview)]);
 
   if (!preview) {
     return null;
   }
 
+  const remoteOptions =
+    preview.availableRemotes.length > 0
+      ? preview.availableRemotes.includes(remoteName)
+        ? preview.availableRemotes
+        : [remoteName, ...preview.availableRemotes]
+      : [remoteName];
+
+  const activeFiles = selectedCommitHash
+    ? (commitFilesCache[selectedCommitHash] ?? [])
+    : preview.files;
+  const activeCommit = selectedCommitHash
+    ? preview.commits.find((c) => c.hash === selectedCommitHash)
+    : null;
+  const isLoadingCommitFiles = Boolean(selectedCommitHash && !(selectedCommitHash in commitFilesCache));
+
+  const commitTargetChange = (nextRemote: string, nextBranch: string) => {
+    const cleanBranch = nextBranch.trim() || preview.localBranch;
+    if (nextRemote !== preview.remoteName || cleanBranch !== preview.remoteBranch) {
+      onChangeTarget(nextRemote, cleanBranch);
+    }
+  };
+
   return (
     <Modal
       open={Boolean(preview)}
       title={`推送提交 (Push) — ${preview.localBranch}`}
+      width={760}
       onClose={onClose}
       footer={
         <>
@@ -348,7 +404,7 @@ export const PushDialogModal: React.FC<{
             onClick={() => {
               onPush({
                 localBranch: preview.localBranch,
-                remoteName: preview.remoteName,
+                remoteName,
                 remoteBranch: remoteBranch.trim() || preview.localBranch,
                 forceWithLease,
                 pushTags,
@@ -361,55 +417,169 @@ export const PushDialogModal: React.FC<{
         </>
       }
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+      {/* Multi-remote selector + independent target branch input */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 10, flexWrap: 'wrap' }}>
         <strong>{preview.localBranch}</strong>
-        <span>→</span>
-        <span>{preview.remoteName} /</span>
+        <span style={{ color: 'var(--ig-fg-muted)' }}>→</span>
+        <select
+          className="ig-select"
+          value={remoteName}
+          aria-label="选择目标远程仓库"
+          onChange={(e) => {
+            const nextRemote = e.target.value;
+            setRemoteName(nextRemote);
+            commitTargetChange(nextRemote, remoteBranch);
+          }}
+        >
+          {remoteOptions.map((r) => (
+            <option key={r} value={r}>
+              {r}
+            </option>
+          ))}
+        </select>
+        <span style={{ color: 'var(--ig-fg-muted)' }}>/</span>
         <input
           className="ig-input"
           value={remoteBranch}
+          aria-label="目标远程分支名"
           onChange={(e) => setRemoteBranch(e.target.value)}
-          style={{ width: 180 }}
+          onBlur={() => commitTargetChange(remoteName, remoteBranch)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              commitTargetChange(remoteName, remoteBranch);
+            }
+          }}
+          style={{ width: 210 }}
         />
-        {preview.isNewRemoteBranch && (
+        {preview.isNewRemoteBranch ? (
           <span style={{ fontSize: 11, color: 'var(--ig-status-added)' }}>(新建远程分支)</span>
+        ) : (
+          <span style={{ fontSize: 11, color: 'var(--ig-fg-muted)' }}>
+            对比 {preview.remoteName}/{preview.remoteBranch}
+          </span>
         )}
       </div>
 
-      <div style={{ fontSize: 11.5, color: 'var(--ig-fg-muted)', marginBottom: 6 }}>
-        待推送提交 ({preview.commits.length}):
-      </div>
+      {/* Draggable 2-Pane Commit List + Changed Files Tree */}
       <div
         style={{
-          maxHeight: 190,
-          overflow: 'auto',
+          height: 300,
           border: '1px solid var(--ig-border)',
           borderRadius: 4,
-          marginBottom: 10,
+          overflow: 'hidden',
         }}
       >
-        {preview.commits.length === 0 ? (
-          <div style={{ padding: 12, textAlign: 'center', color: 'var(--ig-fg-muted)' }}>
-            没有新的待推送提交
-          </div>
-        ) : (
-          preview.commits.map((c) => (
-            <div key={c.hash} className="ig-commit-row" style={{ paddingLeft: 8 }}>
-              <code style={{ width: 62, color: 'var(--ig-fg-muted)', fontSize: 11 }}>{c.shortHash}</code>
-              <span className="ig-commit-subject">{c.subject}</span>
-              <span className="ig-commit-author" style={{ width: 90 }}>
-                {c.authorName}
-              </span>
+        <SplitPane
+          direction="horizontal"
+          initialSize={350}
+          minFirst={200}
+          minSecond={200}
+          first={
+            <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minWidth: 0 }}>
+              <div
+                style={{
+                  padding: '5px 8px',
+                  fontSize: 11,
+                  color: 'var(--ig-fg-muted)',
+                  borderBottom: '1px solid var(--ig-border-subtle)',
+                  background: 'var(--ig-surface)',
+                }}
+              >
+                待推送提交 ({preview.commits.length})
+              </div>
+              <div style={{ flex: 1, overflow: 'auto' }}>
+                <div
+                  className={`ig-commit-row${selectedCommitHash === null ? ' selected' : ''}`}
+                  style={{ paddingLeft: 8, fontWeight: 500 }}
+                  onClick={() => setSelectedCommitHash(null)}
+                >
+                  <span className="ig-commit-subject">
+                    全部待推送更改 ({preview.files.length} 个文件)
+                  </span>
+                </div>
+                {preview.commits.length === 0 ? (
+                  <div style={{ padding: 14, textAlign: 'center', color: 'var(--ig-fg-muted)', fontSize: 12 }}>
+                    没有新的待推送提交
+                  </div>
+                ) : (
+                  preview.commits.map((c) => {
+                    const isSel = selectedCommitHash === c.hash;
+                    return (
+                      <div
+                        key={c.hash}
+                        className={`ig-commit-row${isSel ? ' selected' : ''}`}
+                        style={{ paddingLeft: 8 }}
+                        title={`${c.shortHash} ${c.subject}`}
+                        onClick={() => {
+                          setSelectedCommitHash(c.hash);
+                          if (!(c.hash in commitFilesCache)) {
+                            onRequestCommitFiles(c.hash);
+                          }
+                        }}
+                      >
+                        <code style={{ width: 58, fontSize: 11, opacity: 0.8, flexShrink: 0 }}>
+                          {c.shortHash}
+                        </code>
+                        <span className="ig-commit-subject">{c.subject}</span>
+                        <span className="ig-commit-author" style={{ width: 78 }}>
+                          {c.authorName}
+                        </span>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
             </div>
-          ))
-        )}
+          }
+          second={
+            <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minWidth: 0 }}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '3px 8px',
+                  fontSize: 11,
+                  color: 'var(--ig-fg-muted)',
+                  borderBottom: '1px solid var(--ig-border-subtle)',
+                  background: 'var(--ig-surface)',
+                }}
+              >
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {activeCommit
+                    ? `${activeCommit.shortHash} 的文件更改 (${activeFiles.length})`
+                    : `全部更改文件 (${activeFiles.length})`}
+                </span>
+                <button
+                  type="button"
+                  className={`ig-icon-btn${treeGrouped ? ' active' : ''}`}
+                  style={{ width: 20, height: 20 }}
+                  title={treeGrouped ? '切换为平铺列表' : '按目录分组'}
+                  onClick={() => setTreeGrouped((v) => !v)}
+                >
+                  <IconFolder size={12} />
+                </button>
+              </div>
+              <div style={{ flex: 1, overflow: 'auto', padding: '2px 0' }}>
+                {isLoadingCommitFiles ? (
+                  <div className="ig-empty-state">加载文件列表...</div>
+                ) : (
+                  <FileTree
+                    files={activeFiles}
+                    groupByDirectory={treeGrouped}
+                    showStatusBadge
+                    onSelectFile={() => {}}
+                    onDoubleClickFile={(_file, idx) =>
+                      onOpenFileDiff(activeFiles, idx, selectedCommitHash ?? undefined)
+                    }
+                    emptyText="没有文件更改"
+                  />
+                )}
+              </div>
+            </div>
+          }
+        />
       </div>
-
-      {preview.files.length > 0 && (
-        <div style={{ fontSize: 11.5, color: 'var(--ig-fg-muted)' }}>
-          涉及 {preview.files.length} 个文件更改
-        </div>
-      )}
     </Modal>
   );
 };

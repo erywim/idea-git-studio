@@ -153,6 +153,7 @@ export const GitPanelApp: React.FC = () => {
   const [remotesModalOpen, setRemotesModalOpen] = useState(false);
   const [rebaseModal, setRebaseModal] = useState<{ baseHash: string; entries: InteractiveRebaseEntry[] } | null>(null);
   const [pushPreview, setPushPreview] = useState<PushPreviewPayload | null>(null);
+  const [pushCommitFilesCache, setPushCommitFilesCache] = useState<Record<string, ChangedFile[]>>({});
 
   const toastTimerRef = useRef<number | undefined>(undefined);
   const searchDebounceRef = useRef<number | undefined>(undefined);
@@ -320,6 +321,10 @@ export const GitPanelApp: React.FC = () => {
           break;
         case 'pushPreviewLoaded':
           setPushPreview(msg.preview);
+          setPushCommitFilesCache({});
+          break;
+        case 'pushCommitFilesLoaded':
+          setPushCommitFilesCache((prev) => ({ ...prev, [msg.hash]: msg.files }));
           break;
         case 'focusCommit': {
           setActiveTabId('log-1');
@@ -1183,7 +1188,45 @@ export const GitPanelApp: React.FC = () => {
 
       <PushDialogModal
         preview={pushPreview}
+        commitFilesCache={pushCommitFilesCache}
+        groupFilesByDirectory={prefs.groupFilesByDirectory}
         onClose={() => setPushPreview(null)}
+        onChangeTarget={(remoteName, remoteBranch) =>
+          post({ type: 'openPushDialog', remoteName, remoteBranch })
+        }
+        onRequestCommitFiles={(hash) => post({ type: 'loadPushCommitFiles', hash })}
+        onOpenFileDiff={(files, activeIndex, commitHash) => {
+          if (!pushPreview || files.length === 0) {
+            return;
+          }
+          if (commitHash) {
+            const c = pushPreview.commits.find((x) => x.hash === commitHash);
+            post({
+              type: 'openDiffPanel',
+              source: { kind: 'commit', repoId: pushPreview.repoId, hashes: [commitHash] },
+              files,
+              activeIndex,
+              title: c ? `${c.shortHash}: ${c.subject}` : commitHash.slice(0, 7),
+            });
+            return;
+          }
+          const baseRef = !pushPreview.isNewRemoteBranch
+            ? `${pushPreview.remoteName}/${pushPreview.remoteBranch}`
+            : pushPreview.commits[pushPreview.commits.length - 1]?.parents[0] ||
+              '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+          post({
+            type: 'openDiffPanel',
+            source: {
+              kind: 'branch-compare',
+              repoId: pushPreview.repoId,
+              baseRef,
+              targetRef: pushPreview.localBranch,
+            },
+            files,
+            activeIndex,
+            title: `待推送差异: ${pushPreview.localBranch} → ${pushPreview.remoteName}/${pushPreview.remoteBranch}`,
+          });
+        }}
         onPush={(opts) => post({ type: 'executePush', ...opts })}
       />
 

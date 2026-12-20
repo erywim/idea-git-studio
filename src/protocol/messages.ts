@@ -362,6 +362,7 @@ export interface PushPreviewPayload {
   localBranch: string;
   remoteName: string;
   remoteBranch: string;
+  availableRemotes: string[];
   isNewRemoteBranch: boolean;
   commits: CommitRecord[];
   files: ChangedFile[];
@@ -411,7 +412,8 @@ export type GitPanelToExtMessage =
   | { type: 'worktreeAction'; action: 'openNewWindow' | 'remove' | 'prune' | 'create'; worktree?: WorktreeInfo }
   | { type: 'fetchAll' }
   | { type: 'pullCurrent'; rebase?: boolean }
-  | { type: 'openPushDialog' }
+  | { type: 'openPushDialog'; remoteName?: string; remoteBranch?: string }
+  | { type: 'loadPushCommitFiles'; hash: string }
   | { type: 'executePush'; localBranch: string; remoteName: string; remoteBranch: string; forceWithLease: boolean; pushTags: boolean }
   | { type: 'createBranch'; baseRef: string; name: string; checkout: boolean; fromRemote?: boolean }
   | { type: 'createTag'; hash: string; name: string; message?: string }
@@ -444,6 +446,7 @@ export type ExtToGitPanelMessage =
   | { type: 'openCompareTab'; baseBranch: string; targetBranch: string }
   | { type: 'interactiveRebaseLoaded'; baseHash: string; entries: InteractiveRebaseEntry[] }
   | { type: 'pushPreviewLoaded'; preview: PushPreviewPayload }
+  | { type: 'pushCommitFilesLoaded'; hash: string; files: ChangedFile[] }
   | { type: 'focusCommit'; hash: string }
   | { type: 'loading'; tabId?: string; busy: boolean; message?: string }
   | { type: 'toast'; level: 'info' | 'warning' | 'error'; message: string }

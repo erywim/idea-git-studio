@@ -570,4 +570,48 @@ describe('Edge Cases: Empty Repo, Detached HEAD, Binary Diff, Single-Hunk Revert
     await ops.revertFileChangesFromCommit(repo, addedCommitHash, 'added-in-commit.txt');
     await assert.rejects(() => fs.access(path.join(repo, 'added-in-commit.txt')));
   });
+
+  it('computes multi-remote push preview dynamically when switching between origin and fork', async () => {
+    const bareOrigin = path.join(tmpDir, 'push-bare-origin.git');
+    const bareFork = path.join(tmpDir, 'push-bare-fork.git');
+    const repo = path.join(tmpDir, 'push-multi-remote');
+    await fs.mkdir(bareOrigin, { recursive: true });
+    await fs.mkdir(bareFork, { recursive: true });
+    await fs.mkdir(repo, { recursive: true });
+
+    await cli.exec(['init', '--bare', '-b', 'main'], { cwd: bareOrigin });
+    await cli.exec(['init', '--bare', '-b', 'main'], { cwd: bareFork });
+    await cli.exec(['init', '-b', 'main'], { cwd: repo });
+    await cli.exec(['config', 'user.name', 'Test'], { cwd: repo });
+    await cli.exec(['config', 'user.email', 'test@example.com'], { cwd: repo });
+    await cli.exec(['remote', 'add', 'origin', bareOrigin], { cwd: repo });
+    await cli.exec(['remote', 'add', 'fork', bareFork], { cwd: repo });
+
+    await fs.writeFile(path.join(repo, 'a.txt'), 'v1\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: repo });
+    await cli.exec(['commit', '-m', 'c1'], { cwd: repo });
+    await cli.exec(['push', '-u', 'origin', 'main'], { cwd: repo });
+    await cli.exec(['push', 'fork', 'main'], { cwd: repo });
+
+    // Commit c2 pushed only to origin, NOT fork
+    await fs.writeFile(path.join(repo, 'b.txt'), 'v2\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: repo });
+    await cli.exec(['commit', '-m', 'c2'], { cwd: repo });
+    await cli.exec(['push', 'origin', 'main'], { cwd: repo });
+
+    const originPreview = await ops.getPushPreview('r1', repo, new Set(['origin', 'fork']));
+    assert.equal(originPreview.remoteName, 'origin');
+    assert.deepEqual(originPreview.availableRemotes.sort(), ['fork', 'origin']);
+    assert.equal(originPreview.commits.length, 0);
+    assert.equal(originPreview.isNewRemoteBranch, false);
+
+    const forkPreview = await ops.getPushPreview('r1', repo, new Set(['origin', 'fork']), {
+      remoteName: 'fork',
+      remoteBranch: 'main',
+    });
+    assert.equal(forkPreview.remoteName, 'fork');
+    assert.equal(forkPreview.commits.length, 1);
+    assert.equal(forkPreview.commits[0].subject, 'c2');
+    assert.equal(forkPreview.files.some((f) => f.path === 'b.txt'), true);
+  });
 });

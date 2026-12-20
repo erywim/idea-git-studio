@@ -401,34 +401,63 @@ export class GitOperations {
   async getPushPreview(
     repoId: string,
     repoRoot: string,
-    remoteNames: Set<string>
+    remoteNames: Set<string>,
+    override?: { remoteName?: string; remoteBranch?: string }
   ): Promise<PushPreviewPayload> {
     const localBranch = (await this.getCurrentBranch(repoRoot)) || 'HEAD';
-    const upstreamRes = await this.cli.exec(
-      ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'],
-      { cwd: repoRoot, silent: true, allowNonZero: true }
-    );
+    const [remotesRes, upstreamRes, branchRemoteRes] = await Promise.all([
+      this.cli.exec(['remote'], { cwd: repoRoot, silent: true, allowNonZero: true }),
+      this.cli.exec(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], {
+        cwd: repoRoot,
+        silent: true,
+        allowNonZero: true,
+      }),
+      localBranch !== 'HEAD'
+        ? this.cli.exec(['config', '--get', `branch.${localBranch}.remote`], {
+            cwd: repoRoot,
+            silent: true,
+            allowNonZero: true,
+          })
+        : Promise.resolve({ exitCode: 1, stdout: '', stderr: '', durationMs: 0 }),
+    ]);
 
-    let remoteName = 'origin';
-    let remoteBranch = localBranch;
-    let isNewRemoteBranch = true;
-    let rangeSpec = localBranch;
+    const liveRemotes = remotesRes.exitCode === 0
+      ? remotesRes.stdout.split(/\r?\n/).map((r) => r.trim()).filter(Boolean)
+      : [...remoteNames];
+    const availableRemotes = liveRemotes.length > 0 ? liveRemotes : [...remoteNames];
+    const activeRemoteSet = new Set(availableRemotes);
+
+    let defaultRemote =
+      (branchRemoteRes.exitCode === 0 && branchRemoteRes.stdout.trim()) ||
+      (availableRemotes.includes('origin') ? 'origin' : availableRemotes[0]) ||
+      'origin';
+    let defaultBranch = localBranch;
 
     if (upstreamRes.exitCode === 0 && upstreamRes.stdout.trim()) {
       const upstream = upstreamRes.stdout.trim();
-      const slashIdx = upstream.indexOf('/');
-      if (slashIdx > 0) {
-        remoteName = upstream.slice(0, slashIdx);
-        remoteBranch = upstream.slice(slashIdx + 1);
-      }
-      isNewRemoteBranch = false;
-      rangeSpec = `${upstream}..${localBranch}`;
-    } else {
-      const firstRemote = [...remoteNames][0];
-      if (firstRemote) {
-        remoteName = firstRemote;
+      const matchedRemote = availableRemotes
+        .slice()
+        .sort((a, b) => b.length - a.length)
+        .find((r) => upstream.startsWith(`${r}/`));
+      if (matchedRemote) {
+        defaultRemote = matchedRemote;
+        defaultBranch = upstream.slice(matchedRemote.length + 1);
+      } else {
+        const slashIdx = upstream.indexOf('/');
+        if (slashIdx > 0) {
+          defaultRemote = upstream.slice(0, slashIdx);
+          defaultBranch = upstream.slice(slashIdx + 1);
+        }
       }
     }
+
+    const remoteName = override?.remoteName?.trim() || defaultRemote;
+    const remoteBranch = override?.remoteBranch?.trim() || defaultBranch;
+
+    const remoteTrackingRef = `${remoteName}/${remoteBranch}`;
+    const trackingExists = await this.hasRemoteTrackingBranch(repoRoot, remoteTrackingRef);
+    const isNewRemoteBranch = !trackingExists;
+    const rangeSpec = trackingExists ? `${remoteTrackingRef}..${localBranch}` : localBranch;
 
     const fmt = [
       '%H', '%h', '%P', '%an', '%ae', '%at', '%cn', '%ce', '%ct', '%D', '%s', '%b',
@@ -438,11 +467,11 @@ export class GitOperations {
       silent: true,
       allowNonZero: true,
     });
-    const commits = parseLogOutput(logRes.stdout, remoteNames);
+    const commits = parseLogOutput(logRes.stdout, activeRemoteSet.size > 0 ? activeRemoteSet : remoteNames);
 
     let files: ChangedFile[] = [];
     if (!isNewRemoteBranch && commits.length > 0) {
-      files = await loadRefRangeFiles(cliWith(this.cli), repoRoot, `${remoteName}/${remoteBranch}`, localBranch);
+      files = await loadRefRangeFiles(cliWith(this.cli), repoRoot, remoteTrackingRef, localBranch);
     } else if (commits.length > 0) {
       const oldest = commits[commits.length - 1];
       const baseRef = oldest.parents[0] || '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
@@ -454,6 +483,7 @@ export class GitOperations {
       localBranch,
       remoteName,
       remoteBranch,
+      availableRemotes,
       isNewRemoteBranch,
       commits,
       files,
