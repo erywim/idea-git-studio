@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.5
+
+- **Branches & Log Filtering**: Auto-filter the Git Log when selecting a branch in the Branches pane with bi-directional highlight sync, add one-click clear (`×`) buttons on active Branch/User/Date/Path filter chips, add live author search inside the User filter, and disambiguate branch names that collide with workspace directories via `--`.
+- **Commit Details Containing Branches**: Accurately separate local (`refs/heads/*`, including slash-named branches) and remote (`origin/*`) branches with preserved color indicators, show balanced local + remote preview when collapsed, and make `+N` expandable/collapsible with full non-clipped names.
+- **Worktrees Management**: Strictly detect active Git worktrees via `git worktree list --porcelain`, add a dedicated **Worktrees** tab in the Git tool window (search, status/dirty badges, latest commit preview, create/remove/prune, one-click open in new VS Code window), plus one-click open buttons and context menu actions in the Branches tree and Status Bar popup.
+- **Commit Panel, Shelf & Conflicts**: Add an IDEA-style Rollback confirmation modal with file tree selection, folder-level rollback, and staged-new-file rollback fix; support native IntelliJ IDEA `.idea/shelf/` interoperability with patch copy/export/import; integrate conflict resolution directly into VS Code's built-in SCM view alongside a Conflicts modal (`Accept Yours` / `Accept Theirs` / `Three-Pane Merge`).
+- **Push, History & Polish**: Upgrade Push Dialog with multi-remote switching, live ahead-commit calculation, and a draggable changed-file tree with Diff preview; add right-click **Drop Commit** (discard or preserve changes in working tree); add IDEA-style top indeterminate progress bar; add **History Up to Here** and **Show in Git Log** in File History; add **Overwrite existing branch** with inline validation in New Branch modal; add clickable URLs/`mailto:` links, `.mailmap` support, Author/Date/Hash column toggles, and IDEA-style angular Git Graph lines.
+
 ## 1.0.4
 
 - Redesign the left Commit sidebar in JetBrains New UI style: pill-border top tabs (`Commit | Shelf | Stash`), compact Rebase/Merge banner with step progress & quick Continue/Abort buttons, streamlined toolbar with Pull/Push accents and View Options popover, custom rounded checkboxes, language file-type icons, and right-aligned status badges.
