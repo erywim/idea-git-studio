@@ -9,6 +9,7 @@ import { loadCommitLog } from '../../src/git/log';
 import { GitOperations } from '../../src/git/operations';
 import { loadRefsSnapshot } from '../../src/git/refs';
 import { DEFAULT_LOG_FILTER } from '../../src/protocol/messages';
+import { buildBranchTree } from '../../webview/src/utils/branchTree';
 
 describe('Edge Cases: Empty Repo, Detached HEAD, Binary Diff, Single-Hunk Revert, Remote Branch Ops', () => {
   let tmpDir: string;
@@ -310,5 +311,56 @@ describe('Edge Cases: Empty Repo, Detached HEAD, Binary Diff, Single-Hunk Revert
     const divRes = await ops.updateBranchWithoutCheckout(cloneB, 'feature-sync');
     assert.equal(divRes.status, 'diverged');
     assert.equal(await ops.getCurrentBranch(cloneB), 'main');
+  });
+
+  it('keeps the rebasing branch marked isCurrent and pinned at position 0 during a conflicted rebase', async () => {
+    const repo = path.join(tmpDir, 'rebase-pin');
+    await fs.mkdir(repo, { recursive: true });
+    await cli.exec(['init', '-b', 'main'], { cwd: repo });
+    await cli.exec(['config', 'user.name', 'Tester'], { cwd: repo });
+    await cli.exec(['config', 'user.email', 'tester@example.com'], { cwd: repo });
+
+    await fs.writeFile(path.join(repo, 'shared.txt'), 'base\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: repo });
+    await cli.exec(['commit', '-m', 'base'], { cwd: repo });
+
+    // Create a branch under "backup/" (alphabetically earlier than "main") and a feature branch to rebase onto
+    await cli.exec(['branch', 'backup/old'], { cwd: repo });
+    await cli.exec(['checkout', '-b', 'upstream-target'], { cwd: repo });
+    await fs.writeFile(path.join(repo, 'shared.txt'), 'from upstream-target\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: repo });
+    await cli.exec(['commit', '-m', 'upstream change'], { cwd: repo });
+
+    // Make a conflicting commit on main and start rebasing main onto upstream-target
+    await cli.exec(['checkout', 'main'], { cwd: repo });
+    await fs.writeFile(path.join(repo, 'shared.txt'), 'from main\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: repo });
+    await cli.exec(['commit', '-m', 'main change'], { cwd: repo });
+
+    const rebaseRes = await cli.exec(['rebase', 'upstream-target'], {
+      cwd: repo,
+      allowNonZero: true,
+    });
+    assert.notEqual(rebaseRes.exitCode, 0, 'expected rebase conflict');
+
+    const snap = await loadRefsSnapshot(cli, 'rebase-pin', repo, [], []);
+    assert.equal(snap.repo.isDetached, true);
+    assert.equal(snap.repo.operationState?.kind, 'rebase');
+    assert.equal(snap.repo.operationState?.branch, 'main');
+    assert.equal(snap.repo.operationState?.step, 1);
+    assert.equal(snap.repo.operationState?.totalSteps, 1);
+    assert.equal(snap.repo.operationState?.conflictedCount, 1);
+
+    const localBranches = snap.branches.filter((b) => b.type === 'local');
+    const mainBranch = localBranches.find((b) => b.name === 'main');
+    assert.equal(mainBranch?.isCurrent, true);
+
+    const tree = buildBranchTree(localBranches, true, 'local');
+    assert.equal(tree[0].kind, 'branch');
+    assert.equal(tree[0].label, 'main');
+    assert.equal(tree[1].kind, 'folder');
+    assert.equal(tree[1].label, 'backup');
+
+    await cli.exec(['rebase', '--abort'], { cwd: repo });
   });
 });

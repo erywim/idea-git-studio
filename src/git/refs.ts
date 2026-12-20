@@ -171,7 +171,7 @@ export async function detectOperationState(
       readTrimmed(path.join(rebaseDir, isRebaseMerge ? 'msgnum' : 'next')),
       readTrimmed(path.join(rebaseDir, isRebaseMerge ? 'end' : 'last')),
     ]);
-    if (headName) {
+    if (headName && headName !== 'detached HEAD') {
       branch = headName.replace(/^refs\/heads\//, '');
     }
     const parsedStep = stepRaw ? Number(stepRaw) : NaN;
@@ -267,10 +267,23 @@ export async function loadRefsSnapshot(
         ? headHash.slice(0, 7)
         : '(empty)';
 
-  const currentBranchInfo = branches.find((b) => b.isCurrent);
   const gitDirRaw = gitDirRes.stdout.trim() || '.git';
   const gitDir = path.isAbsolute(gitDirRaw) ? gitDirRaw : path.resolve(repoRoot, gitDirRaw);
   const operationState = await detectOperationState(cli, repoRoot, gitDir);
+
+  // During `git rebase`, Git detaches HEAD while replaying commits, so `for-each-ref %(HEAD)`
+  // marks no branch as current. Restore `isCurrent` on the local branch being rebased so the
+  // Branches pane keeps it pinned at position 0 above folders.
+  if (!branches.some((b) => b.isCurrent) && operationState?.kind === 'rebase' && operationState.branch) {
+    const rebasingLocal = branches.find(
+      (b) => b.type === 'local' && b.name === operationState.branch
+    );
+    if (rebasingLocal) {
+      rebasingLocal.isCurrent = true;
+    }
+  }
+
+  const currentBranchInfo = branches.find((b) => b.isCurrent);
 
   const repo: RepoInfo = {
     id: repoId,

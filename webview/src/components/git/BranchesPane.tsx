@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import type { BranchInfo, TagInfo } from '@protocol/messages';
+import type { BranchInfo, RepoOperationState, TagInfo } from '@protocol/messages';
 import {
   IconBranch,
   IconChevronDown,
@@ -32,6 +32,7 @@ interface BranchesPaneProps {
   tags: TagInfo[];
   headBranch: string;
   isDetached: boolean;
+  operationState?: RepoOperationState;
   selectedBranch: BranchInfo | null;
   groupByDirectory: boolean;
   showBranchesPane: boolean;
@@ -72,6 +73,7 @@ export const BranchesPane: React.FC<BranchesPaneProps> = ({
   tags,
   headBranch,
   isDetached,
+  operationState,
   selectedBranch,
   groupByDirectory,
   showBranchesPane,
@@ -529,11 +531,17 @@ export const BranchesPane: React.FC<BranchesPaneProps> = ({
             <div
               className="ig-branch-row"
               style={{ paddingLeft: 18 }}
-              title={`筛选 HEAD (${headBranch})`}
+              title={`筛选 HEAD (${operationState?.kind === 'rebase' && operationState.branch ? `${operationState.branch} @ ${headBranch}` : headBranch})`}
               onClick={() => onFilterByBranch('HEAD')}
             >
               <span className="ig-tree-name">
-                HEAD({isDetached ? headBranch : `当前分支: ${headBranch}`})
+                HEAD(
+                {isDetached
+                  ? operationState?.kind === 'rebase' && operationState.branch
+                    ? `变基中: ${operationState.branch} @ ${headBranch}`
+                    : headBranch
+                  : `当前分支: ${headBranch}`}
+                )
               </span>
             </div>
 

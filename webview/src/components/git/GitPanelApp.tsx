@@ -928,6 +928,7 @@ export const GitPanelApp: React.FC = () => {
                     tags={tags}
                     headBranch={activeRepo?.headBranch ?? ''}
                     isDetached={Boolean(activeRepo?.isDetached)}
+                    operationState={activeRepo?.operationState}
                     selectedBranch={selectedBranch}
                     groupByDirectory={prefs.groupBranchesByDirectory}
                     showBranchesPane={prefs.showBranchesPane}

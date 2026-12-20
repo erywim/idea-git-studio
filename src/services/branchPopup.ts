@@ -63,7 +63,14 @@ export class BranchPopupService implements vscode.Disposable {
     const opBadge = snap.repo.operationState ? ` (${snap.repo.operationState.label})` : '';
     const syncSuffix = syncParts.length > 0 ? ` ${syncParts.join(' ')}` : '';
 
-    this.statusBarItem.text = `$(git-branch) ${prefix}${snap.repo.headBranch}${syncSuffix}${opBadge}`;
+    const displayBranch =
+      snap.repo.isDetached &&
+      snap.repo.operationState?.kind === 'rebase' &&
+      snap.repo.operationState.branch
+        ? snap.repo.operationState.branch
+        : snap.repo.headBranch;
+
+    this.statusBarItem.text = `$(git-branch) ${prefix}${displayBranch}${syncSuffix}${opBadge}`;
     this.statusBarItem.show();
   }
 
