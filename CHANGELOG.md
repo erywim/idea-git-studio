@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.4
+
+- Redesign the left Commit sidebar in JetBrains New UI style: pill-border top tabs (`Commit | Shelf | Stash`), compact Rebase/Merge banner with step progress & quick Continue/Abort buttons, streamlined toolbar with Pull/Push accents and View Options popover, custom rounded checkboxes, language file-type icons, and right-aligned status badges.
+- Keep the rebasing local branch pinned at position 0 in the Branches pane during detached-HEAD rebase and display rebase branch status clearly.
+- Align all mutating Git operations (`Pull`, `Rebase`, `Interactive Rebase`, `Merge`, `Cherry-Pick`, `Revert`, `Smart Checkout`, `Reset --hard`, `Abort`, `Stash Pop`) with IntelliJ IDEA's `GitPreservingProcess` / `GitStashChangesSaver` model: preserve tracked local changes in visible Stash anchored on `orig-head`, auto-stash unstaged WIP on `rebase --continue`, auto-skip empty rebased commits, split Staged/Unstaged/Untracked during active operations, and guarantee zero-conflict pre-rebase restoration on abort.
+
 ## 1.0.3
 
 - Update Marketplace display name to **IDEA Git UI**.
