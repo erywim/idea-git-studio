@@ -9,10 +9,17 @@ export const UpdateProjectModal: React.FC<{
   open: boolean;
   branchName: string;
   upstream?: string;
+  defaultStrategy?: 'merge' | 'rebase';
   onClose: () => void;
   onConfirm: (rebase: boolean) => void;
-}> = ({ open, branchName, upstream, onClose, onConfirm }) => {
-  const [strategy, setStrategy] = useState<'merge' | 'rebase'>('merge');
+}> = ({ open, branchName, upstream, defaultStrategy = 'merge', onClose, onConfirm }) => {
+  const [strategy, setStrategy] = useState<'merge' | 'rebase'>(defaultStrategy);
+
+  useEffect(() => {
+    if (open) {
+      setStrategy(defaultStrategy);
+    }
+  }, [open, defaultStrategy]);
 
   return (
     <Modal

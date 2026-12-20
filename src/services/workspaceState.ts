@@ -47,6 +47,7 @@ export class WorkspaceStateService {
       showBranchesPane: saved.showBranchesPane ?? true,
       highlightMyCommits: saved.highlightMyCommits ?? false,
       showLongEdges: saved.showLongEdges ?? true,
+      updateStrategy: saved.updateStrategy ?? 'merge',
     };
   }
 

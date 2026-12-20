@@ -350,6 +350,7 @@ export interface UiPreferences {
   showBranchesPane: boolean;
   highlightMyCommits: boolean;
   showLongEdges: boolean;
+  updateStrategy: 'merge' | 'rebase';
 }
 
 /* ================= Messages: Webview -> Extension ================= */

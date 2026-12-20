@@ -70,6 +70,7 @@ const DEFAULT_PREFS: UiPreferences = {
   showBranchesPane: true,
   highlightMyCommits: false,
   showLongEdges: true,
+  updateStrategy: 'merge',
 };
 
 type PanelTab =
@@ -980,8 +981,12 @@ export const GitPanelApp: React.FC = () => {
         open={updateModalOpen}
         branchName={activeRepo?.headBranch ?? 'HEAD'}
         upstream={activeRepo?.upstream}
+        defaultStrategy={prefs.updateStrategy}
         onClose={() => setUpdateModalOpen(false)}
-        onConfirm={(rebase) => post({ type: 'pullCurrent', rebase })}
+        onConfirm={(rebase) => {
+          updatePrefs({ updateStrategy: rebase ? 'rebase' : 'merge' });
+          post({ type: 'pullCurrent', rebase });
+        }}
       />
 
       <ResetModal

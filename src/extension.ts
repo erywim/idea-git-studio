@@ -260,7 +260,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         return;
       }
       const currentBranch = await ops.getCurrentBranch(repo.rootPath);
-      const strategy = await promptUpdateStrategy(currentBranch || undefined);
+      const strategy = await promptUpdateStrategy(currentBranch || undefined, stateService);
       if (!strategy) {
         return;
       }

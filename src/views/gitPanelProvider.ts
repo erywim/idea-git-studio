@@ -437,11 +437,15 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
           let isRebase = msg.rebase;
           if (isRebase === undefined) {
             const currentBranch = await this.ops.getCurrentBranch(repo.rootPath);
-            const strategy = await promptUpdateStrategy(currentBranch || undefined);
+            const strategy = await promptUpdateStrategy(currentBranch || undefined, this.stateService);
             if (!strategy) {
               return;
             }
             isRebase = strategy === 'rebase';
+          } else {
+            await this.stateService.updatePreferences({
+              updateStrategy: isRebase ? 'rebase' : 'merge',
+            });
           }
           await vscode.window.withProgress(
             {
@@ -815,7 +819,7 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
         break;
       }
       case 'pull': {
-        const strategy = await promptUpdateStrategy(branch.name);
+        const strategy = await promptUpdateStrategy(branch.name, this.stateService);
         if (!strategy) {
           return;
         }
@@ -833,7 +837,7 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
       }
       case 'update': {
         if (branch.isCurrent) {
-          const strategy = await promptUpdateStrategy(branch.name);
+          const strategy = await promptUpdateStrategy(branch.name, this.stateService);
           if (!strategy) {
             return;
           }
@@ -903,7 +907,7 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
           if (actionChoice === '签出并更新...') {
             await this.ops.checkoutBranch(repoRoot, branch.name, 'local', opCb);
             await this.stateService.recordRecentBranch(repoId, 'local', branch.name);
-            const strategy = await promptUpdateStrategy(branch.name);
+            const strategy = await promptUpdateStrategy(branch.name, this.stateService);
             if (strategy) {
               const isRebase = strategy === 'rebase';
               await vscode.window.withProgress(
