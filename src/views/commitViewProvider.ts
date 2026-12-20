@@ -22,10 +22,11 @@ export interface CommitViewHostHooks {
   onMutated: () => Promise<void>;
   onBecomeVisible?: () => void;
   buildOpCallbacks: (repoRoot: string) => OperationCallbacks;
-  restorePendingRebaseAutoStash?: (
+  restorePendingOpStashes?: (
     repoId: string,
-    repoRoot: string
-  ) => Promise<'restored' | 'conflict' | 'none'>;
+    repoRoot: string,
+    mode: 'completed' | 'aborted'
+  ) => Promise<{ restored: boolean; conflict: boolean; keptInStashCount: number }>;
 }
 
 export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Disposable {
@@ -436,11 +437,13 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
             );
             if (res.outcome === 'completed') {
               const afterSnap = await this.repoManager.loadSnapshot(repo.id, [], []);
-              let restoredStatus: 'restored' | 'conflict' | 'none' = 'none';
-              if (!afterSnap?.repo.operationState) {
-                restoredStatus =
-                  (await this.hooks.restorePendingRebaseAutoStash?.(repo.id, repo.rootPath)) ??
-                  'none';
+              let restoreRes = { restored: false, conflict: false, keptInStashCount: 0 };
+              if (!afterSnap?.repo.operationState && this.hooks.restorePendingOpStashes) {
+                restoreRes = await this.hooks.restorePendingOpStashes(
+                  repo.id,
+                  repo.rootPath,
+                  'completed'
+                );
               }
               await this.hooks.onMutated();
               const baseMsg = res.skippedEmpty
@@ -448,31 +451,41 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
                 : `已完成 ${opState.label}`;
               this.post({
                 type: 'toast',
-                level: restoredStatus === 'conflict' ? 'warning' : 'info',
-                message:
-                  restoredStatus === 'restored'
-                    ? `${baseMsg}，并已自动恢复本地未暂存修改。`
-                    : restoredStatus === 'conflict'
-                      ? `${baseMsg}，恢复临时储藏的本地修改时发生冲突，请解决冲突。`
-                      : `${baseMsg}。`,
+                level: restoreRes.conflict ? 'warning' : 'info',
+                message: restoreRes.conflict
+                  ? `${baseMsg}，恢复储藏的本地修改时发生冲突（原始修改仍保留在「储藏」中）。`
+                  : restoreRes.restored
+                    ? `${baseMsg}，并已自动恢复本地修改。`
+                    : `${baseMsg}。`,
               });
             } else {
               await this.hooks.onMutated();
             }
           } else if (opState && msg.action === 'abort') {
-            await this.ops.abortOperation(repo.rootPath, opState.kind);
+            const abortBtn = `中止 ${opState.label}`;
+            const confirm = await vscode.window.showWarningMessage(
+              `确认中止正在进行的 ${opState.label} 吗？将回退到 ${opState.label} 开始前的状态并自动恢复之前储藏的本地修改（若中途有未暂存改动也会先安全备份到「储藏」）。`,
+              { modal: true },
+              abortBtn
+            );
+            if (confirm !== abortBtn) {
+              return;
+            }
+            const abortRes = await this.ops.abortOperation(repo.rootPath, opState.kind);
             this.mergeManager.closeIfRepo(repo.id);
-            const restoredStatus =
-              (await this.hooks.restorePendingRebaseAutoStash?.(repo.id, repo.rootPath)) ?? 'none';
+            const restoreRes = this.hooks.restorePendingOpStashes
+              ? await this.hooks.restorePendingOpStashes(repo.id, repo.rootPath, 'aborted')
+              : { restored: false, conflict: false, keptInStashCount: 0 };
             await this.hooks.onMutated();
-            this.post({
-              type: 'toast',
-              level: 'info',
-              message:
-                restoredStatus === 'restored'
-                  ? `已中止 ${opState.label}，并已恢复之前自动储藏的本地修改。`
-                  : `已中止 ${opState.label}。`,
-            });
+            const keptTotal = restoreRes.keptInStashCount + (abortRes.safetyBackupHash ? 1 : 0);
+            const parts = [`已中止 ${opState.label}`];
+            if (restoreRes.restored) {
+              parts.push('已无损恢复开始前的本地修改');
+            }
+            if (keptTotal > 0) {
+              parts.push(`中途产生的 ${keptTotal} 份临时修改已安全保存在「储藏」中`);
+            }
+            this.post({ type: 'toast', level: 'info', message: `${parts.join('，')}。` });
           }
           break;
         }
@@ -560,9 +573,19 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
             return;
           }
           if (msg.action === 'apply') {
-            await this.ops.applyStash(repo.rootPath, msg.index, false);
+            await this.ops.applyStash(
+              repo.rootPath,
+              msg.index,
+              false,
+              this.hooks.buildOpCallbacks(repo.rootPath)
+            );
           } else if (msg.action === 'pop') {
-            await this.ops.applyStash(repo.rootPath, msg.index, true);
+            await this.ops.applyStash(
+              repo.rootPath,
+              msg.index,
+              true,
+              this.hooks.buildOpCallbacks(repo.rootPath)
+            );
           } else if (msg.action === 'drop') {
             const confirm = await vscode.window.showWarningMessage(
               `确认删除 stash@{${msg.index}} 吗？`,

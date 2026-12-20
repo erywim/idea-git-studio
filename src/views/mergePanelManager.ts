@@ -31,10 +31,11 @@ export class MergePanelManager implements vscode.Disposable {
     private readonly repoManager: RepoManager,
     private readonly stateService: WorkspaceStateService,
     private readonly onResolved: () => Promise<void>,
-    private readonly restorePendingRebaseAutoStash?: (
+    private readonly restorePendingOpStashes?: (
       repoId: string,
-      repoRoot: string
-    ) => Promise<'restored' | 'conflict' | 'none'>
+      repoRoot: string,
+      mode: 'completed' | 'aborted'
+    ) => Promise<{ restored: boolean; conflict: boolean; keptInStashCount: number }>
   ) {}
 
   async openMergeForRepo(repoId?: string, initialFile?: string): Promise<void> {
@@ -208,24 +209,23 @@ export class MergePanelManager implements vscode.Disposable {
         }
         try {
           const res = await this.ops.continueOperation(repoRoot, opState.kind, {
-            onAutoStashed: async (stashHash) => {
-              await this.stateService.setRebaseAutoStashHash(repoId, stashHash);
+            onMidOpStashSaved: async (stashHash) => {
+              await this.stateService.addMidOpStashHash(repoId, stashHash);
             },
           });
           if (res.outcome === 'completed') {
             const afterSnap = await this.repoManager.loadSnapshot(repoId, [], []);
-            let restoredStatus: 'restored' | 'conflict' | 'none' = 'none';
-            if (!afterSnap?.repo.operationState) {
-              restoredStatus =
-                (await this.restorePendingRebaseAutoStash?.(repoId, repoRoot)) ?? 'none';
+            let restoreRes = { restored: false, conflict: false, keptInStashCount: 0 };
+            if (!afterSnap?.repo.operationState && this.restorePendingOpStashes) {
+              restoreRes = await this.restorePendingOpStashes(repoId, repoRoot, 'completed');
             }
             await this.onResolved();
             const baseMsg = res.skippedEmpty
               ? `已自动跳过空提交并完成 ${opState.label}`
               : `已完成 ${opState.label}`;
-            if (restoredStatus === 'restored') {
-              vscode.window.showInformationMessage(`${baseMsg}，并已自动恢复本地未暂存修改。`);
-            } else if (restoredStatus === 'none') {
+            if (restoreRes.restored && !restoreRes.conflict) {
+              vscode.window.showInformationMessage(`${baseMsg}，并已自动恢复本地修改。`);
+            } else if (!restoreRes.conflict) {
               vscode.window.showInformationMessage(`${baseMsg}。`);
             }
           } else {

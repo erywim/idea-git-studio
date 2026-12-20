@@ -10,7 +10,14 @@ const FILE_CHANGELIST_MAP_KEY = 'ideaGit.fileChangelistMapByRepo';
 const COMMIT_HISTORY_KEY = 'ideaGit.commitHistoryByRepo';
 const COMMIT_MODE_KEY = 'ideaGit.commitModeByRepo';
 const UI_PREFS_KEY = 'ideaGit.uiPrefs';
-const REBASE_AUTO_STASH_KEY = 'ideaGit.rebaseAutoStashByRepo';
+const PENDING_OP_STASH_KEY = 'ideaGit.pendingOpStashByRepo';
+
+export interface PendingOpStashState {
+  /** Saved BEFORE the operation started (based on orig-head); safe to auto-pop on both success and abort. */
+  preOpHash?: string;
+  /** Saved DURING a paused rebase (based on intermediate detached HEAD); safe to pop on finish, kept in Stash on abort. */
+  midOpHashes?: string[];
+}
 
 const RECENT_LIMIT = 12;
 const COMMIT_HISTORY_LIMIT = 30;
@@ -163,20 +170,45 @@ export class WorkspaceStateService {
     await this.state.update(FILE_CHANGELIST_MAP_KEY, map);
   }
 
-  /* ==================== Rebase Auto-Stash Tracking ==================== */
+  /* ==================== Operation Auto-Stash Tracking (IDEA GitChangesSaver) ==================== */
 
-  getRebaseAutoStashHash(repoId: string): string | undefined {
-    const map = this.state.get<Record<string, string>>(REBASE_AUTO_STASH_KEY, {});
-    return map[repoId];
+  getPendingOpStash(repoId: string): PendingOpStashState {
+    const map = this.state.get<Record<string, PendingOpStashState>>(PENDING_OP_STASH_KEY, {});
+    return map[repoId] ?? {};
   }
 
-  async setRebaseAutoStashHash(repoId: string, hash: string | undefined): Promise<void> {
-    const map = { ...this.state.get<Record<string, string>>(REBASE_AUTO_STASH_KEY, {}) };
+  async setPreOpStashHash(repoId: string, hash: string | undefined): Promise<void> {
+    const map = { ...this.state.get<Record<string, PendingOpStashState>>(PENDING_OP_STASH_KEY, {}) };
+    const cur = { ...(map[repoId] ?? {}) };
     if (hash) {
-      map[repoId] = hash;
+      cur.preOpHash = hash;
     } else {
-      delete map[repoId];
+      delete cur.preOpHash;
     }
-    await this.state.update(REBASE_AUTO_STASH_KEY, map);
+    if (!cur.preOpHash && (!cur.midOpHashes || cur.midOpHashes.length === 0)) {
+      delete map[repoId];
+    } else {
+      map[repoId] = cur;
+    }
+    await this.state.update(PENDING_OP_STASH_KEY, map);
+  }
+
+  async addMidOpStashHash(repoId: string, hash: string): Promise<void> {
+    const map = { ...this.state.get<Record<string, PendingOpStashState>>(PENDING_OP_STASH_KEY, {}) };
+    const cur = { ...(map[repoId] ?? {}) };
+    const existing = cur.midOpHashes ?? [];
+    if (!existing.includes(hash)) {
+      cur.midOpHashes = [...existing, hash];
+    }
+    map[repoId] = cur;
+    await this.state.update(PENDING_OP_STASH_KEY, map);
+  }
+
+  async clearPendingOpStash(repoId: string): Promise<PendingOpStashState> {
+    const map = { ...this.state.get<Record<string, PendingOpStashState>>(PENDING_OP_STASH_KEY, {}) };
+    const prev = map[repoId] ?? {};
+    delete map[repoId];
+    await this.state.update(PENDING_OP_STASH_KEY, map);
+    return prev;
   }
 }

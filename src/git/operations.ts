@@ -10,6 +10,7 @@ import type {
   PushPreviewPayload,
 } from '../protocol/messages';
 import {
+  getGitErrorMessage,
   GitCli,
   GitCommandError,
   isLocalChangesOverwriteError,
@@ -34,6 +35,14 @@ export interface ContinueOperationResult {
   skippedEmpty?: boolean;
 }
 
+export interface AbortOperationResult {
+  safetyBackupHash?: string;
+}
+
+export interface ResetBranchResult {
+  safetyBackupHash?: string;
+}
+
 export interface OperationCallbacks {
   confirmUntrackedBackup?: (files: string[]) => Promise<boolean>;
   confirmStashAndRetry?: (actionLabel: string) => Promise<boolean>;
@@ -42,7 +51,9 @@ export interface OperationCallbacks {
     files: string[],
     opLabel: string
   ) => Promise<UnstagedBeforeContinueChoice>;
-  onAutoStashed?: (stashHash: string) => Promise<void>;
+  onPreOpStashSaved?: (stashHash: string) => Promise<void>;
+  onPreOpStashConsumed?: () => Promise<void>;
+  onMidOpStashSaved?: (stashHash: string) => Promise<void>;
   onConflictsDetected?: (conflictedFiles: string[]) => Promise<void>;
 }
 
@@ -115,20 +126,61 @@ export class GitOperations {
     await this.cli.exec(['fetch', '--all', '--prune'], { cwd: repoRoot });
   }
 
-  async pull(
+  /**
+   * IntelliJ IDEA `GitPreservingProcess` + `GitStashChangesSaver`:
+   * - Before any history-mutating operation (pull, rebase, merge, cherry-pick, revert),
+   *   saves tracked local modifications into a visible Git Stash (NEVER Git's hidden `--autostash`)
+   *   anchored on `orig-head`.
+   * - If the operation succeeds immediately -> restores the stash cleanly (`pop --index` with fallback).
+   * - If the operation pauses on conflicts -> keeps the stash safely persisted in `refs/stash`
+   *   until the entire operation finishes OR aborts (on abort, HEAD returns to `orig-head` so
+   *   restoring `preOpStash` is mathematically guaranteed 0-conflict!).
+   * - If the operation fails for a non-conflict reason (e.g. network error) -> immediately restores
+   *   the stash back onto `orig-head` so code is never stranded.
+   */
+  private async runWithPreservedChanges(
     repoRoot: string,
-    rebase = false,
+    label: string,
+    action: () => Promise<void>,
     callbacks: OperationCallbacks = {}
   ): Promise<void> {
-    // Match IntelliJ IDEA Smart Update: automatically stash dirty changes before pull/rebase and restore after.
-    const args = rebase
-      ? ['pull', '--rebase', '--autostash']
-      : ['pull', '--no-rebase', '--autostash'];
+    const status = await loadWorkingTreeStatus(this.cli, repoRoot);
+    let preOpHash: string | undefined;
+
+    if (
+      status.conflictedFiles.length === 0 &&
+      (status.stagedFiles.length > 0 || status.unstagedFiles.length > 0)
+    ) {
+      preOpHash = await this.saveChangesToStash(
+        repoRoot,
+        `IDEA Git: ${label} (${new Date().toISOString()})`,
+        { includeUntracked: false, keepIndex: false }
+      );
+      if (preOpHash && callbacks.onPreOpStashSaved) {
+        await callbacks.onPreOpStashSaved(preOpHash);
+      }
+    }
+
+    const restorePreOp = async (): Promise<void> => {
+      if (!preOpHash) {
+        return;
+      }
+      const hash = preOpHash;
+      preOpHash = undefined;
+      if (callbacks.onPreOpStashConsumed) {
+        await callbacks.onPreOpStashConsumed();
+      }
+      await this.restoreStashByHash(repoRoot, hash, callbacks, { tryIndex: true });
+    };
+
     try {
-      await this.cli.exec(args, { cwd: repoRoot });
+      await action();
+      await restorePreOp();
+      return;
     } catch (error) {
       const unmerged = await this.getUnmergedFiles(repoRoot);
       if (unmerged.length > 0 || isMergeConflictError(error)) {
+        // Leave `preOpHash` safely in Stash until continue completes or operation aborts!
         if (callbacks.onConflictsDetected) {
           await callbacks.onConflictsDetected(unmerged);
         }
@@ -140,36 +192,47 @@ export class GitOperations {
         if (files.length > 0 && callbacks.confirmUntrackedBackup) {
           const ok = await callbacks.confirmUntrackedBackup(files);
           if (ok) {
-            await this.backupUntrackedFiles(repoRoot, files);
-            await this.cli.exec(args, { cwd: repoRoot });
-            return;
+            await this.stashUntrackedFiles(repoRoot, files, label);
+            try {
+              await action();
+              await restorePreOp();
+              return;
+            } catch (retryErr) {
+              const retryUnmerged = await this.getUnmergedFiles(repoRoot);
+              if (retryUnmerged.length > 0 || isMergeConflictError(retryErr)) {
+                if (callbacks.onConflictsDetected) {
+                  await callbacks.onConflictsDetected(retryUnmerged);
+                }
+              } else {
+                await restorePreOp().catch(() => {});
+              }
+              throw retryErr;
+            }
           }
         }
-        throw error;
       }
 
-      if (isLocalChangesOverwriteError(error) && callbacks.confirmStashAndRetry) {
-        const label = rebase ? '变基拉取 (Pull --rebase)' : '拉取合并 (Pull)';
-        const ok = await callbacks.confirmStashAndRetry(label);
-        if (ok) {
-          await this.cli.exec(['stash', 'push', '-m', `IDEA Git smart pull ${new Date().toISOString()}`], {
-            cwd: repoRoot,
-          });
-          try {
-            await this.cli.exec(args, { cwd: repoRoot });
-            await this.cli.exec(['stash', 'pop'], { cwd: repoRoot });
-            return;
-          } catch (retryErr) {
-            const retryUnmerged = await this.getUnmergedFiles(repoRoot);
-            if ((retryUnmerged.length > 0 || isMergeConflictError(retryErr)) && callbacks.onConflictsDetected) {
-              await callbacks.onConflictsDetected(retryUnmerged);
-            }
-            throw retryErr;
-          }
-        }
-      }
+      // Operation failed without pausing (e.g. network/auth error) -> restore pre-op stash immediately
+      await restorePreOp().catch(() => {});
       throw error;
     }
+  }
+
+  async pull(
+    repoRoot: string,
+    rebase = false,
+    callbacks: OperationCallbacks = {}
+  ): Promise<void> {
+    const label = rebase ? 'Pull --rebase' : 'Pull';
+    const args = rebase ? ['pull', '--rebase'] : ['pull', '--no-rebase'];
+    await this.runWithPreservedChanges(
+      repoRoot,
+      label,
+      async () => {
+        await this.cli.exec(args, { cwd: repoRoot });
+      },
+      callbacks
+    );
   }
 
   /**
@@ -385,6 +448,31 @@ export class GitOperations {
     };
   }
 
+  /**
+   * Saves conflicting untracked files into visible Git Stash (`git stash push -u -- <files>`)
+   * so they are never lost and remain inspectable in the Stash tab (falls back to `.git/idea-git-backups`
+   * only if git stash cannot run, e.g. unborn HEAD).
+   */
+  private async stashUntrackedFiles(
+    repoRoot: string,
+    files: string[],
+    label: string
+  ): Promise<void> {
+    try {
+      const saved = await this.saveChangesToStash(
+        repoRoot,
+        `IDEA Git backup (untracked before ${label}) ${new Date().toISOString()}`,
+        { includeUntracked: true, keepIndex: false, paths: files }
+      );
+      if (saved) {
+        return;
+      }
+    } catch {
+      // Fallback to directory backup on repos where `git stash` cannot run (e.g. empty HEAD)
+    }
+    await this.backupUntrackedFiles(repoRoot, files);
+  }
+
   private async backupUntrackedFiles(repoRoot: string, files: string[]): Promise<string> {
     const gitDirRes = await this.cli.exec(['rev-parse', '--git-dir'], {
       cwd: repoRoot,
@@ -428,7 +516,7 @@ export class GitOperations {
         if (files.length > 0 && callbacks.confirmUntrackedBackup) {
           const ok = await callbacks.confirmUntrackedBackup(files);
           if (ok) {
-            await this.backupUntrackedFiles(repoRoot, files);
+            await this.stashUntrackedFiles(repoRoot, files, actionLabel);
             await this.cli.exec(checkoutArgs, { cwd: repoRoot });
             return;
           }
@@ -439,17 +527,24 @@ export class GitOperations {
       if (isLocalChangesOverwriteError(error) && callbacks.confirmStashAndRetry) {
         const ok = await callbacks.confirmStashAndRetry(actionLabel);
         if (ok) {
-          const stashMsg = `IDEA Git smart checkout ${new Date().toISOString()}`;
-          await this.cli.exec(['stash', 'push', '-m', stashMsg], { cwd: repoRoot });
-          await this.cli.exec(checkoutArgs, { cwd: repoRoot });
+          const stashHash = await this.saveChangesToStash(
+            repoRoot,
+            `IDEA Git smart checkout (${actionLabel}) ${new Date().toISOString()}`,
+            { includeUntracked: false, keepIndex: false }
+          );
           try {
-            await this.cli.exec(['stash', 'pop'], { cwd: repoRoot });
-          } catch (popErr) {
-            if (isMergeConflictError(popErr) && callbacks.onConflictsDetected) {
-              const unmerged = await this.getUnmergedFiles(repoRoot);
-              await callbacks.onConflictsDetected(unmerged);
+            await this.cli.exec(checkoutArgs, { cwd: repoRoot });
+          } catch (checkoutErr) {
+            // Atomically restore stashed changes back onto the original branch if checkout itself failed!
+            if (stashHash) {
+              await this.restoreStashByHash(repoRoot, stashHash, callbacks, { tryIndex: true }).catch(
+                () => {}
+              );
             }
-            throw popErr;
+            throw checkoutErr;
+          }
+          if (stashHash) {
+            await this.restoreStashByHash(repoRoot, stashHash, callbacks, { tryIndex: true });
           }
           return;
         }
@@ -589,38 +684,14 @@ export class GitOperations {
     branchName: string,
     callbacks: OperationCallbacks = {}
   ): Promise<void> {
-    try {
-      await this.cli.exec(['merge', branchName], { cwd: repoRoot });
-    } catch (error) {
-      if (isMergeConflictError(error)) {
-        const unmerged = await this.getUnmergedFiles(repoRoot);
-        if (callbacks.onConflictsDetected) {
-          await callbacks.onConflictsDetected(unmerged);
-        }
-        throw error;
-      }
-
-      if (isLocalChangesOverwriteError(error) && callbacks.confirmStashAndRetry) {
-        const ok = await callbacks.confirmStashAndRetry(`合并 ${branchName}`);
-        if (ok) {
-          await this.cli.exec(['stash', 'push', '-m', `IDEA Git smart merge ${new Date().toISOString()}`], {
-            cwd: repoRoot,
-          });
-          try {
-            await this.cli.exec(['merge', branchName], { cwd: repoRoot });
-            await this.cli.exec(['stash', 'pop'], { cwd: repoRoot });
-            return;
-          } catch (retryErr) {
-            if (isMergeConflictError(retryErr) && callbacks.onConflictsDetected) {
-              const unmerged = await this.getUnmergedFiles(repoRoot);
-              await callbacks.onConflictsDetected(unmerged);
-            }
-            throw retryErr;
-          }
-        }
-      }
-      throw error;
-    }
+    await this.runWithPreservedChanges(
+      repoRoot,
+      `Merge ${branchName}`,
+      async () => {
+        await this.cli.exec(['merge', branchName], { cwd: repoRoot });
+      },
+      callbacks
+    );
   }
 
   async rebaseOnto(
@@ -628,15 +699,14 @@ export class GitOperations {
     targetBranch: string,
     callbacks: OperationCallbacks = {}
   ): Promise<void> {
-    try {
-      await this.cli.exec(['rebase', '--autostash', targetBranch], { cwd: repoRoot });
-    } catch (error) {
-      const unmerged = await this.getUnmergedFiles(repoRoot);
-      if ((unmerged.length > 0 || isMergeConflictError(error)) && callbacks.onConflictsDetected) {
-        await callbacks.onConflictsDetected(unmerged);
-      }
-      throw error;
-    }
+    await this.runWithPreservedChanges(
+      repoRoot,
+      `Rebase onto ${targetBranch}`,
+      async () => {
+        await this.cli.exec(['rebase', targetBranch], { cwd: repoRoot });
+      },
+      callbacks
+    );
   }
 
   async checkoutAndRebaseOntoCurrent(
@@ -660,15 +730,14 @@ export class GitOperations {
   ): Promise<void> {
     // Git log lists newest first; cherry-pick oldest first to preserve chronological order
     const ordered = [...hashes].reverse();
-    try {
-      await this.cli.exec(['cherry-pick', ...ordered], { cwd: repoRoot });
-    } catch (error) {
-      const unmerged = await this.getUnmergedFiles(repoRoot);
-      if ((unmerged.length > 0 || isMergeConflictError(error)) && callbacks.onConflictsDetected) {
-        await callbacks.onConflictsDetected(unmerged);
-      }
-      throw error;
-    }
+    await this.runWithPreservedChanges(
+      repoRoot,
+      `Cherry-Pick ${ordered.length} commit(s)`,
+      async () => {
+        await this.cli.exec(['cherry-pick', ...ordered], { cwd: repoRoot });
+      },
+      callbacks
+    );
   }
 
   async checkoutRevision(
@@ -688,8 +757,25 @@ export class GitOperations {
     repoRoot: string,
     hash: string,
     mode: 'soft' | 'mixed' | 'hard' | 'keep'
-  ): Promise<void> {
+  ): Promise<ResetBranchResult> {
+    let safetyBackupHash: string | undefined;
+    if (mode === 'hard') {
+      // Safety net: never permanently destroy uncommitted tracked changes on `reset --hard` —
+      // archive them into visible Git Stash first (at worst code goes into Stash, never lost!).
+      const status = await loadWorkingTreeStatus(this.cli, repoRoot);
+      if (
+        status.conflictedFiles.length === 0 &&
+        (status.stagedFiles.length > 0 || status.unstagedFiles.length > 0)
+      ) {
+        safetyBackupHash = await this.saveChangesToStash(
+          repoRoot,
+          `IDEA Git safety backup (before reset --hard ${hash.slice(0, 7)}) ${new Date().toISOString()}`,
+          { includeUntracked: false, keepIndex: false }
+        ).catch(() => undefined);
+      }
+    }
     await this.cli.exec(['reset', `--${mode}`, hash], { cwd: repoRoot });
+    return { safetyBackupHash };
   }
 
   async revertCommits(
@@ -697,15 +783,14 @@ export class GitOperations {
     hashes: string[],
     callbacks: OperationCallbacks = {}
   ): Promise<void> {
-    try {
-      await this.cli.exec(['revert', '--no-edit', ...hashes], { cwd: repoRoot });
-    } catch (error) {
-      const unmerged = await this.getUnmergedFiles(repoRoot);
-      if ((unmerged.length > 0 || isMergeConflictError(error)) && callbacks.onConflictsDetected) {
-        await callbacks.onConflictsDetected(unmerged);
-      }
-      throw error;
-    }
+    await this.runWithPreservedChanges(
+      repoRoot,
+      `Revert ${hashes.length} commit(s)`,
+      async () => {
+        await this.cli.exec(['revert', '--no-edit', ...hashes], { cwd: repoRoot });
+      },
+      callbacks
+    );
   }
 
   async undoLastCommit(repoRoot: string): Promise<string> {
@@ -811,23 +896,24 @@ export class GitOperations {
       });
       const args =
         parentCheck.exitCode === 0
-          ? ['rebase', '-i', '--autostash', `${baseHash}^`]
-          : ['rebase', '-i', '--autostash', '--root'];
+          ? ['rebase', '-i', `${baseHash}^`]
+          : ['rebase', '-i', '--root'];
 
       const nodeBin = process.execPath;
-      await this.cli.exec(args, {
-        cwd: repoRoot,
-        env: {
-          GIT_SEQUENCE_EDITOR: `"${nodeBin}" "${seqEditorScript}"`,
-          GIT_EDITOR: `"${nodeBin}" "${msgEditorScript}"`,
+      await this.runWithPreservedChanges(
+        repoRoot,
+        'Interactive Rebase',
+        async () => {
+          await this.cli.exec(args, {
+            cwd: repoRoot,
+            env: {
+              GIT_SEQUENCE_EDITOR: `"${nodeBin}" "${seqEditorScript}"`,
+              GIT_EDITOR: `"${nodeBin}" "${msgEditorScript}"`,
+            },
+          });
         },
-      });
-    } catch (error) {
-      const unmerged = await this.getUnmergedFiles(repoRoot);
-      if ((unmerged.length > 0 || isMergeConflictError(error)) && callbacks.onConflictsDetected) {
-        await callbacks.onConflictsDetected(unmerged);
-      }
-      throw error;
+        callbacks
+      );
     } finally {
       await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
     }
@@ -1055,8 +1141,21 @@ export class GitOperations {
     await this.cli.exec(args, { cwd: repoRoot });
   }
 
-  async applyStash(repoRoot: string, index: number, pop = false): Promise<void> {
-    await this.cli.exec(['stash', pop ? 'pop' : 'apply', `stash@{${index}}`], { cwd: repoRoot });
+  async applyStash(
+    repoRoot: string,
+    index: number,
+    pop = false,
+    callbacks: OperationCallbacks = {}
+  ): Promise<void> {
+    try {
+      await this.cli.exec(['stash', pop ? 'pop' : 'apply', `stash@{${index}}`], { cwd: repoRoot });
+    } catch (error) {
+      const unmerged = await this.getUnmergedFiles(repoRoot);
+      if ((unmerged.length > 0 || isMergeConflictError(error)) && callbacks.onConflictsDetected) {
+        await callbacks.onConflictsDetected(unmerged);
+      }
+      throw error;
+    }
   }
 
   async dropStash(repoRoot: string, index: number): Promise<void> {
@@ -1176,11 +1275,13 @@ export class GitOperations {
   /* ==================== Operation Control (Merge/Rebase/Cherry-pick/Revert) ==================== */
 
   /**
-   * Preserves unstaged tracked changes while keeping the staged index intact
-   * (`git stash push --keep-index`), returning the created stash commit hash so it
-   * can be restored accurately after a multi-step rebase finishes or aborts.
+   * Creates a Git stash and returns its exact commit hash only when something was actually stashed.
    */
-  async autoStashUnstagedKeepIndex(repoRoot: string): Promise<string | undefined> {
+  async saveChangesToStash(
+    repoRoot: string,
+    message: string,
+    options: { includeUntracked: boolean; keepIndex: boolean; paths?: string[] }
+  ): Promise<string | undefined> {
     const beforeHash = (
       await this.cli.exec(['rev-parse', '--verify', 'refs/stash'], {
         cwd: repoRoot,
@@ -1190,9 +1291,10 @@ export class GitOperations {
     ).stdout.trim();
 
     await this.createStash(repoRoot, {
-      message: `IDEA Git auto-stash (Rebase WIP) ${new Date().toISOString()}`,
-      includeUntracked: false,
-      keepIndex: true,
+      message,
+      includeUntracked: options.includeUntracked,
+      keepIndex: options.keepIndex,
+      paths: options.paths,
     });
 
     const afterHash = (
@@ -1207,13 +1309,31 @@ export class GitOperations {
   }
 
   /**
+   * Preserves unstaged tracked changes while keeping the staged index intact
+   * (`git stash push --keep-index`), returning the created stash commit hash so it
+   * can be restored accurately after a multi-step rebase finishes.
+   */
+  async autoStashUnstagedKeepIndex(
+    repoRoot: string,
+    message = `IDEA Git auto-stash (Rebase WIP) ${new Date().toISOString()}`
+  ): Promise<string | undefined> {
+    return this.saveChangesToStash(repoRoot, message, {
+      includeUntracked: false,
+      keepIndex: true,
+    });
+  }
+
+  /**
    * Restores a specific stash entry identified by its commit hash (safe even if the user
-   * created other manual stashes in the meantime).
+   * created other manual stashes in the meantime). Mirrors IntelliJ IDEA's `GitStashChangesSaver.load`:
+   * tries `pop --index` when requested, falls back to `pop` if index conflicts, and on working-tree
+   * conflict keeps the stash entry intact in `refs/stash` and invokes `onConflictsDetected`.
    */
   async restoreStashByHash(
     repoRoot: string,
     stashHash: string,
-    callbacks: OperationCallbacks = {}
+    callbacks: OperationCallbacks = {},
+    options: { tryIndex?: boolean } = {}
   ): Promise<'restored' | 'conflict' | 'missing'> {
     const listRes = await this.cli.exec(['stash', 'list', '--format=%gd\x1f%H'], {
       cwd: repoRoot,
@@ -1236,8 +1356,26 @@ export class GitOperations {
       return 'missing';
     }
 
+    const runPop = async (withIndex: boolean) => {
+      const args = withIndex ? ['stash', 'pop', '--index', targetRef!] : ['stash', 'pop', targetRef!];
+      await this.cli.exec(args, { cwd: repoRoot });
+    };
+
     try {
-      await this.cli.exec(['stash', 'pop', targetRef], { cwd: repoRoot });
+      if (options.tryIndex) {
+        try {
+          await runPop(true);
+          return 'restored';
+        } catch (idxErr) {
+          const msg = getGitErrorMessage(idxErr, '');
+          if (msg.includes('Conflicts in index') || msg.includes('Try without --index')) {
+            await runPop(false);
+            return 'restored';
+          }
+          throw idxErr;
+        }
+      }
+      await runPop(false);
       return 'restored';
     } catch (error) {
       const unmerged = await this.getUnmergedFiles(repoRoot);
@@ -1289,8 +1427,8 @@ export class GitOperations {
         if (choice === 'stash') {
           stashedHash = await this.autoStashUnstagedKeepIndex(repoRoot);
           stashedWip = Boolean(stashedHash);
-          if (stashedHash && callbacks.onAutoStashed) {
-            await callbacks.onAutoStashed(stashedHash);
+          if (stashedHash && callbacks.onMidOpStashSaved) {
+            await callbacks.onMidOpStashSaved(stashedHash);
           }
         } else {
           await this.stageFiles(repoRoot, unstagedPaths);
@@ -1344,7 +1482,20 @@ export class GitOperations {
   async abortOperation(
     repoRoot: string,
     kind: 'merge' | 'rebase' | 'cherry-pick' | 'revert'
-  ): Promise<void> {
+  ): Promise<AbortOperationResult> {
+    // Safety net: before `git <kind> --abort` resets the working tree back to `orig-head`,
+    // if there are clean (non-conflicted) unstaged tracked edits made during the pause,
+    // archive them safely into Stash so user work is NEVER permanently discarded.
+    // (Note: `git stash` cannot run while unmerged entries exist, so we guard on conflictedFiles === 0.)
+    let safetyBackupHash: string | undefined;
+    const status = await loadWorkingTreeStatus(this.cli, repoRoot);
+    if (status.conflictedFiles.length === 0 && status.unstagedFiles.length > 0) {
+      safetyBackupHash = await this.autoStashUnstagedKeepIndex(
+        repoRoot,
+        `IDEA Git safety backup (before abort ${kind}) ${new Date().toISOString()}`
+      ).catch(() => undefined);
+    }
+
     if (kind === 'merge') {
       await this.cli.exec(['merge', '--abort'], { cwd: repoRoot });
     } else if (kind === 'rebase') {
@@ -1354,6 +1505,7 @@ export class GitOperations {
     } else {
       await this.cli.exec(['revert', '--abort'], { cwd: repoRoot });
     }
+    return { safetyBackupHash };
   }
 
   /* ==================== Branch Compare ==================== */

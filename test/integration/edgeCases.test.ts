@@ -443,7 +443,7 @@ describe('Edge Cases: Empty Repo, Detached HEAD, Binary Diff, Single-Hunk Revert
 
     let savedStashHash: string | undefined;
     const autoStashedRes = await ops.continueOperation(stashRepo, 'rebase', {
-      onAutoStashed: async (hash) => {
+      onMidOpStashSaved: async (hash) => {
         savedStashHash = hash;
       },
     });
@@ -468,5 +468,68 @@ describe('Edge Cases: Empty Repo, Detached HEAD, Binary Diff, Single-Hunk Revert
     const restored = await ops.restoreStashByHash(stashRepo, savedStashHash!);
     assert.equal(restored, 'restored');
     assert.equal(await fs.readFile(path.join(stashRepo, 'helper.txt'), 'utf8'), 'unrelated-wip\n');
+  });
+
+  it('guarantees zero-conflict restore of pre-rebase local work on abort and archives dirty work before reset --hard', async () => {
+    const repo = path.join(tmpDir, 'idea-never-lose-code');
+    await fs.mkdir(repo, { recursive: true });
+    await cli.exec(['init', '-b', 'main'], { cwd: repo });
+    await cli.exec(['config', 'user.name', 'Tester'], { cwd: repo });
+    await cli.exec(['config', 'user.email', 'tester@example.com'], { cwd: repo });
+
+    await fs.writeFile(path.join(repo, 'shared.txt'), 'base\n', 'utf8');
+    await fs.writeFile(path.join(repo, 'gateway.go'), 'v1\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: repo });
+    await cli.exec(['commit', '-m', 'base'], { cwd: repo });
+    const baseHash = (await cli.exec(['rev-parse', 'HEAD'], { cwd: repo })).stdout.trim();
+
+    // Upstream modifies BOTH shared.txt (conflict) and gateway.go (same file user has local WIP in!)
+    await cli.exec(['checkout', '-b', 'upstream'], { cwd: repo });
+    await fs.writeFile(path.join(repo, 'shared.txt'), 'upstream-shared\n', 'utf8');
+    await fs.writeFile(path.join(repo, 'gateway.go'), 'upstream-gateway\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: repo });
+    await cli.exec(['commit', '-m', 'upstream'], { cwd: repo });
+
+    await cli.exec(['checkout', 'main'], { cwd: repo });
+    await fs.writeFile(path.join(repo, 'shared.txt'), 'main-shared\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: repo });
+    await cli.exec(['commit', '-m', 'main'], { cwd: repo });
+
+    // Local uncommitted work on gateway.go BEFORE starting rebase
+    await fs.writeFile(path.join(repo, 'gateway.go'), 'my-precious-local-wip\n', 'utf8');
+
+    let preOpHash: string | undefined;
+    let conflictDetected = false;
+    await assert.rejects(async () => {
+      await ops.rebaseOnto(repo, 'upstream', {
+        onPreOpStashSaved: async (h) => {
+          preOpHash = h;
+        },
+        onConflictsDetected: async () => {
+          conflictDetected = true;
+        },
+      });
+    });
+    assert.ok(preOpHash, 'expected pre-op stash to be saved before rebase');
+    assert.equal(conflictDetected, true);
+    // During rebase pause, gateway.go is NOT dirty in the conflict working tree
+    assert.equal(await fs.readFile(path.join(repo, 'gateway.go'), 'utf8'), 'upstream-gateway\n');
+
+    // Abort rebase and restore ONLY preOpHash (same base commit = orig-head) -> 0 conflicts!
+    await ops.abortOperation(repo, 'rebase');
+    const restoreRes = await ops.restoreStashByHash(repo, preOpHash!, {}, { tryIndex: true });
+    assert.equal(restoreRes, 'restored');
+    assert.deepEqual(await ops.getUnmergedFiles(repo), []);
+    assert.equal(await fs.readFile(path.join(repo, 'gateway.go'), 'utf8'), 'my-precious-local-wip\n');
+
+    // Now test `reset --hard`: must archive local uncommitted changes into Stash so code is never lost!
+    const resetRes = await ops.resetBranch(repo, baseHash, 'hard');
+    assert.ok(resetRes.safetyBackupHash, 'expected safety stash before reset --hard');
+    assert.equal(await fs.readFile(path.join(repo, 'gateway.go'), 'utf8'), 'v1\n');
+
+    // Safety stash restores the exact pre-reset code cleanly
+    const recoverRes = await ops.restoreStashByHash(repo, resetRes.safetyBackupHash!);
+    assert.equal(recoverRes, 'restored');
+    assert.equal(await fs.readFile(path.join(repo, 'gateway.go'), 'utf8'), 'my-precious-local-wip\n');
   });
 });

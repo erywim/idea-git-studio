@@ -53,21 +53,52 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     refreshAllViews
   );
 
-  const restorePendingRebaseAutoStash = async (
+  const restorePendingOpStashes = async (
     repoId: string,
-    repoRoot: string
-  ): Promise<'restored' | 'conflict' | 'none'> => {
-    const savedHash = stateService.getRebaseAutoStashHash(repoId);
-    if (!savedHash) {
-      return 'none';
+    repoRoot: string,
+    mode: 'completed' | 'aborted'
+  ): Promise<{ restored: boolean; conflict: boolean; keptInStashCount: number }> => {
+    const pending = await stateService.clearPendingOpStash(repoId);
+    const opCb = buildOpCallbacks(repoRoot);
+    let restored = false;
+    let conflict = false;
+    let keptInStashCount = 0;
+
+    if (mode === 'aborted') {
+      // Only auto-pop `preOpHash` (created at `orig-head` BEFORE the operation started).
+      // Because `abort` returns HEAD to `orig-head`, restoring `preOpHash` is 0-conflict.
+      // Any `midOpHashes` (created on intermediate detached HEAD) stay safely in Stash.
+      keptInStashCount = pending.midOpHashes?.length ?? 0;
+      if (pending.preOpHash) {
+        const res = await ops.restoreStashByHash(repoRoot, pending.preOpHash, opCb, { tryIndex: true });
+        if (res === 'restored') {
+          restored = true;
+        } else if (res === 'conflict') {
+          conflict = true;
+        }
+      }
+      return { restored, conflict, keptInStashCount };
     }
-    await stateService.setRebaseAutoStashHash(repoId, undefined);
-    const restoreRes = await ops.restoreStashByHash(
-      repoRoot,
-      savedHash,
-      buildOpCallbacks(repoRoot)
-    );
-    return restoreRes === 'missing' ? 'none' : restoreRes;
+
+    const hashesToRestore: string[] = [];
+    if (pending.preOpHash) {
+      hashesToRestore.push(pending.preOpHash);
+    }
+    if (pending.midOpHashes && pending.midOpHashes.length > 0) {
+      hashesToRestore.push(...pending.midOpHashes);
+    }
+
+    for (let i = 0; i < hashesToRestore.length; i++) {
+      const res = await ops.restoreStashByHash(repoRoot, hashesToRestore[i], opCb, { tryIndex: true });
+      if (res === 'restored') {
+        restored = true;
+      } else if (res === 'conflict') {
+        conflict = true;
+        keptInStashCount = hashesToRestore.length - i;
+        break;
+      }
+    }
+    return { restored, conflict, keptInStashCount };
   };
 
   const mergeManager = new MergePanelManager(
@@ -77,7 +108,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     repoManager,
     stateService,
     refreshAllViews,
-    restorePendingRebaseAutoStash
+    restorePendingOpStashes
   );
 
   const blameController = new BlameController(cli, repoManager, stateService);
@@ -85,11 +116,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const buildOpCallbacks = (repoRoot: string): OperationCallbacks => ({
     confirmUntrackedBackup: async (files) => {
       const choice = await vscode.window.showWarningMessage(
-        `有 ${files.length} 个未跟踪文件将被覆盖（例如 ${files[0]}）。是否先自动备份到 .git/idea-git-backups 后重试？`,
+        `有 ${files.length} 个未跟踪文件将被覆盖（例如 ${files[0]}）。是否先自动储藏 (Stash) 备份后再继续？`,
         { modal: true },
-        '备份并重试'
+        '储藏备份并继续'
       );
-      return choice === '备份并重试';
+      return choice === '储藏备份并继续';
     },
     confirmStashAndRetry: async (actionLabel) => {
       const choice = await vscode.window.showWarningMessage(
@@ -107,10 +138,22 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       );
       return choice === '强制删除';
     },
-    onAutoStashed: async (stashHash) => {
+    onPreOpStashSaved: async (stashHash) => {
       const repo = repoManager.findRepoForFile(repoRoot) ?? repoManager.getActiveRepo();
       if (repo) {
-        await stateService.setRebaseAutoStashHash(repo.id, stashHash);
+        await stateService.setPreOpStashHash(repo.id, stashHash);
+      }
+    },
+    onPreOpStashConsumed: async () => {
+      const repo = repoManager.findRepoForFile(repoRoot) ?? repoManager.getActiveRepo();
+      if (repo) {
+        await stateService.setPreOpStashHash(repo.id, undefined);
+      }
+    },
+    onMidOpStashSaved: async (stashHash) => {
+      const repo = repoManager.findRepoForFile(repoRoot) ?? repoManager.getActiveRepo();
+      if (repo) {
+        await stateService.addMidOpStashHash(repo.id, stashHash);
       }
     },
     onConflictsDetected: async (conflictedFiles) => {
@@ -158,7 +201,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         })();
       },
       buildOpCallbacks,
-      restorePendingRebaseAutoStash,
+      restorePendingOpStashes,
     }
   );
 
@@ -175,7 +218,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       onMutated: refreshAllViews,
       onUndoCommitPrefill: (message) => commitViewProvider.prefillCommitMessage(message),
       buildOpCallbacks,
-      restorePendingRebaseAutoStash,
+      restorePendingOpStashes,
     }
   );
 
