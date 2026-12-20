@@ -8,6 +8,14 @@ import {
 } from '../../src/services/editorThemeParser';
 import { buildBranchTree } from '../../webview/src/utils/branchTree';
 import { buildFileTree, collectFilePaths, collectFolderIds } from '../../webview/src/utils/fileTree';
+import {
+  applySideToChunk,
+  canInsertRelativeForSide,
+  computeThreePaneRatios,
+  DEFAULT_MERGE_RATIOS,
+  initInteractiveChunks,
+  reconcileManualEdit,
+} from '../../webview/src/utils/mergeState';
 import { tokenizeSyntaxLine } from '../../webview/src/utils/syntaxHighlight';
 
 describe('branchTree ordering', () => {
@@ -153,5 +161,85 @@ describe('editorThemeParser (VS Code theme & font sync)', () => {
     assert.equal(palette.control, '#ff79c6');
     assert.equal(palette.fn, '#50fa7b');
     assert.equal(palette.string, '#ce9178');
+  });
+});
+
+describe('mergeState (IDEA per-side resolution, re-appear on delete, 3-pane split)', () => {
+  it('hides applied side arrow, allows inserting other side above/below, and restores arrow when deleted in center', () => {
+    const [chunk] = initInteractiveChunks([
+      {
+        id: 'c1',
+        kind: 'conflict',
+        baseLines: [],
+        yoursLines: ['migration_a.sql h1:aaa'],
+        theirsLines: ['migration_b.sql h1:bbb'],
+        resultLines: [],
+        yoursStartLine: 153,
+        theirsStartLine: 153,
+        resolved: false,
+        resolution: 'none',
+      },
+    ]);
+    assert.equal(chunk.leftResolved, false);
+    assert.equal(chunk.rightResolved, false);
+
+    // 1. Apply left -> left arrow disappears, right arrow stays & supports above/below insertion
+    const afterLeft = applySideToChunk(chunk, 'left', 'apply');
+    assert.equal(afterLeft.leftResolved, true);
+    assert.equal(afterLeft.rightResolved, false);
+    assert.equal(afterLeft.resolved, false);
+    assert.deepEqual(afterLeft.resultLines, ['migration_a.sql h1:aaa']);
+    assert.equal(canInsertRelativeForSide(afterLeft, 'right'), true);
+
+    // 2. Apply right above -> prepends right above left; both arrows disappear & chunk resolves
+    const afterBoth = applySideToChunk(afterLeft, 'right', 'apply', 'above');
+    assert.equal(afterBoth.leftResolved, true);
+    assert.equal(afterBoth.rightResolved, true);
+    assert.equal(afterBoth.resolved, true);
+    assert.deepEqual(afterBoth.resultLines, ['migration_b.sql h1:bbb', 'migration_a.sql h1:aaa']);
+
+    // 3. Delete left's line in center -> ONLY left arrow reappears; right remains resolved
+    const afterDeleteLeft = reconcileManualEdit(afterBoth, 'migration_b.sql h1:bbb');
+    assert.equal(afterDeleteLeft.leftResolved, false);
+    assert.equal(afterDeleteLeft.rightResolved, true);
+    assert.equal(afterDeleteLeft.resolved, false);
+
+    // 4. Delete right's line too -> both arrows reappear
+    const afterClearAll = reconcileManualEdit(afterDeleteLeft, '');
+    assert.equal(afterClearAll.leftResolved, false);
+    assert.equal(afterClearAll.rightResolved, false);
+    assert.equal(afterClearAll.resolved, false);
+  });
+
+  it('ignores one side without wiping out the already-applied opposite side', () => {
+    const [chunk] = initInteractiveChunks([
+      {
+        id: 'c2',
+        kind: 'conflict',
+        baseLines: ['base'],
+        yoursLines: ['yours'],
+        theirsLines: ['theirs'],
+        resultLines: ['base'],
+        yoursStartLine: 1,
+        theirsStartLine: 1,
+        resolved: false,
+        resolution: 'none',
+      },
+    ]);
+    const afterLeft = applySideToChunk(chunk, 'left', 'apply');
+    const afterIgnoreRight = applySideToChunk(afterLeft, 'right', 'ignore');
+    assert.deepEqual(afterIgnoreRight.resultLines, ['yours']);
+    assert.equal(afterIgnoreRight.resolved, true);
+  });
+
+  it('clamps 3-pane merge divider drag ratios cleanly while preserving total width', () => {
+    const afterLeftDrag = computeThreePaneRatios(DEFAULT_MERGE_RATIOS, 'left', 100, 1000);
+    assert.ok(Math.abs(afterLeftDrag[0] + afterLeftDrag[1] + afterLeftDrag[2] - 1) < 1e-6);
+    assert.ok(afterLeftDrag[0] > DEFAULT_MERGE_RATIOS[0]);
+    assert.equal(afterLeftDrag[2], DEFAULT_MERGE_RATIOS[2]);
+
+    const extremeRight = computeThreePaneRatios(DEFAULT_MERGE_RATIOS, 'right', 900, 1000);
+    assert.ok(extremeRight[2] >= 0.12 - 1e-6);
+    assert.ok(Math.abs(extremeRight[0] + extremeRight[1] + extremeRight[2] - 1) < 1e-6);
   });
 });

@@ -1,7 +1,17 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import type { MergeChunk, MergeFilePayload } from '@protocol/messages';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { MergeFilePayload } from '@protocol/messages';
+import {
+  applySideToChunk,
+  canInsertRelativeForSide,
+  computeThreePaneRatios,
+  DEFAULT_MERGE_RATIOS,
+  initInteractiveChunks,
+  reconcileManualEdit,
+  type InteractiveMergeChunk,
+  type MergeInsertPosition,
+} from '../../utils/mergeState';
 import { tokenizeSyntaxLine } from '../../utils/syntaxHighlight';
-import { IconExternal } from '../icons/IdeaIcons';
+import { IconArrowDown, IconArrowUp, IconExternal } from '../icons/IdeaIcons';
 
 interface ThreePaneMergeViewProps {
   payload: MergeFilePayload | null;
@@ -11,6 +21,93 @@ interface ThreePaneMergeViewProps {
   onOpenVscodeMergeEditor: () => void;
 }
 
+const GUTTER_TOTAL_WIDTH = 68; // 2 * 34px gutters
+
+/** Crisp directional SVG glyph matching IDEA's merge gutter arrows (» / « / ↗ / ↘ / ↖ / ↙) */
+const MergeArrowGlyph: React.FC<{ side: 'left' | 'right'; direction: MergeInsertPosition }> = ({
+  side,
+  direction,
+}) => {
+  if (direction === 'replace') {
+    return (
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+        {side === 'left' ? (
+          <path
+            d="M3.5 4.2L7.3 8L3.5 11.8M8.7 4.2L12.5 8L8.7 11.8"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        ) : (
+          <path
+            d="M12.5 4.2L8.7 8L12.5 11.8M7.3 4.2L3.5 8L7.3 11.8"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        )}
+      </svg>
+    );
+  }
+
+  if (side === 'left' && direction === 'above') {
+    // ↗ insert above from left
+    return (
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+        <path
+          d="M3.5 12.5L12.5 3.5M7.2 3.5H12.5V8.8"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+  if (side === 'left' && direction === 'below') {
+    // ↘ append below from left
+    return (
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+        <path
+          d="M3.5 3.5L12.5 12.5M7.2 12.5H12.5V7.2"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+  if (side === 'right' && direction === 'above') {
+    // ↖ insert above from right
+    return (
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+        <path
+          d="M12.5 12.5L3.5 3.5M8.8 3.5H3.5V8.8"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+  // ↙ append below from right
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+      <path
+        d="M12.5 3.5L3.5 12.5M8.8 12.5H3.5V7.2"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+};
+
 export const ThreePaneMergeView: React.FC<ThreePaneMergeViewProps> = ({
   payload,
   onSelectFile,
@@ -18,11 +115,29 @@ export const ThreePaneMergeView: React.FC<ThreePaneMergeViewProps> = ({
   onAcceptSide,
   onOpenVscodeMergeEditor,
 }) => {
-  const [chunks, setChunks] = useState<MergeChunk[]>([]);
+  const [chunks, setChunks] = useState<InteractiveMergeChunk[]>([]);
+  const [ratios, setRatios] = useState<[number, number, number]>([...DEFAULT_MERGE_RATIOS]);
+  const [draggingDivider, setDraggingDivider] = useState<'left' | 'right' | null>(null);
+  const [insertHints, setInsertHints] = useState<Record<string, 'above' | 'below'>>({});
+  const [hoveredTarget, setHoveredTarget] = useState<{
+    chunkId: string;
+    pos: 'above' | 'below';
+  } | null>(null);
+  const [activeConflictIdx, setActiveConflictIdx] = useState(0);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const chunkElMapRef = useRef<Map<string, HTMLDivElement>>(new Map());
 
   useEffect(() => {
-    setChunks(payload?.chunks ?? []);
+    setChunks(initInteractiveChunks(payload?.chunks ?? []));
+    setInsertHints({});
+    setHoveredTarget(null);
+    setActiveConflictIdx(0);
   }, [payload]);
+
+  const interactiveChunks = useMemo(
+    () => chunks.filter((c) => c.kind !== 'equal'),
+    [chunks]
+  );
 
   const unresolvedCount = useMemo(
     () => chunks.filter((c) => c.kind !== 'equal' && !c.resolved).length,
@@ -34,40 +149,43 @@ export const ThreePaneMergeView: React.FC<ThreePaneMergeViewProps> = ({
     [chunks]
   );
 
-  const applyChunkAction = (
+  const jumpToChange = useCallback(
+    (nextIdx: number) => {
+      if (interactiveChunks.length === 0) {
+        return;
+      }
+      const wrapped = ((nextIdx % interactiveChunks.length) + interactiveChunks.length) % interactiveChunks.length;
+      setActiveConflictIdx(wrapped);
+      const targetChunk = interactiveChunks[wrapped];
+      const el = chunkElMapRef.current.get(targetChunk.id);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    },
+    [interactiveChunks]
+  );
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'F7') {
+        e.preventDefault();
+        jumpToChange(e.shiftKey ? activeConflictIdx - 1 : activeConflictIdx + 1);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [activeConflictIdx, jumpToChange]);
+
+  const handleSideAction = (
     chunkId: string,
-    mode: 'yours' | 'theirs' | 'append-yours' | 'append-theirs' | 'ignore'
+    side: 'left' | 'right',
+    mode: 'apply' | 'ignore',
+    insertPos: MergeInsertPosition = 'below'
   ) => {
     setChunks((prev) =>
-      prev.map((c) => {
-        if (c.id !== chunkId) {
-          return c;
-        }
-        if (mode === 'yours') {
-          return { ...c, resultLines: [...c.yoursLines], resolved: true, resolution: 'yours' };
-        }
-        if (mode === 'theirs') {
-          return { ...c, resultLines: [...c.theirsLines], resolved: true, resolution: 'theirs' };
-        }
-        if (mode === 'append-yours') {
-          return {
-            ...c,
-            resultLines: [...c.resultLines, ...c.yoursLines],
-            resolved: true,
-            resolution: 'both-ty',
-          };
-        }
-        if (mode === 'append-theirs') {
-          return {
-            ...c,
-            resultLines: [...c.resultLines, ...c.theirsLines],
-            resolved: true,
-            resolution: 'both-yt',
-          };
-        }
-        return { ...c, resultLines: [...c.baseLines], resolved: true, resolution: 'ignored' };
-      })
+      prev.map((c) => (c.id === chunkId ? applySideToChunk(c, side, mode, insertPos) : c))
     );
+    setHoveredTarget((cur) => (cur?.chunkId === chunkId ? null : cur));
   };
 
   const applyAllNonConflicting = () => {
@@ -77,24 +195,96 @@ export const ThreePaneMergeView: React.FC<ThreePaneMergeViewProps> = ({
           return c;
         }
         if (c.kind === 'yours') {
-          return { ...c, resultLines: [...c.yoursLines], resolved: true, resolution: 'yours' };
+          return applySideToChunk(c, 'left', 'apply');
         }
         if (c.kind === 'theirs') {
-          return { ...c, resultLines: [...c.theirsLines], resolved: true, resolution: 'theirs' };
+          return applySideToChunk(c, 'right', 'apply');
         }
         return c;
       })
     );
   };
 
-  const updateManualResult = (chunkId: string, text: string) => {
-    const lines = text === '' ? [] : text.split('\n');
+  const handleManualEdit = (chunkId: string, text: string) => {
     setChunks((prev) =>
-      prev.map((c) =>
-        c.id === chunkId ? { ...c, resultLines: lines, resolved: true, resolution: 'manual' } : c
-      )
+      prev.map((c) => (c.id === chunkId ? reconcileManualEdit(c, text) : c))
     );
   };
+
+  const syncCaretInsertHint = (chunkId: string, textarea: HTMLTextAreaElement) => {
+    const pos = textarea.selectionStart ?? 0;
+    const text = textarea.value;
+    if (!text) {
+      return;
+    }
+    const linesBefore = text.slice(0, pos).split('\n').length - 1;
+    const totalLines = text.split('\n').length;
+    const nextHint: 'above' | 'below' =
+      totalLines <= 1
+        ? pos <= Math.floor(text.length / 2)
+          ? 'above'
+          : 'below'
+        : linesBefore < totalLines / 2
+          ? 'above'
+          : 'below';
+    setInsertHints((prev) => (prev[chunkId] === nextHint ? prev : { ...prev, [chunkId]: nextHint }));
+  };
+
+  const handleGutterPointerMove = (
+    chunk: InteractiveMergeChunk,
+    side: 'left' | 'right',
+    e: React.MouseEvent<HTMLElement>
+  ) => {
+    if (!canInsertRelativeForSide(chunk, side)) {
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const midY = rect.top + rect.height / 2;
+    const nextHint: 'above' | 'below' = e.clientY < midY ? 'above' : 'below';
+    setInsertHints((prev) =>
+      prev[chunk.id] === nextHint ? prev : { ...prev, [chunk.id]: nextHint }
+    );
+    setHoveredTarget({ chunkId: chunk.id, pos: nextHint });
+  };
+
+  const startDividerDrag = useCallback(
+    (e: React.MouseEvent, divider: 'left' | 'right') => {
+      if ((e.target as HTMLElement).closest('.ig-merge-arrow-btn')) {
+        return;
+      }
+      e.preventDefault();
+      const bodyEl = bodyRef.current;
+      if (!bodyEl) {
+        return;
+      }
+      const usableWidth = bodyEl.clientWidth - GUTTER_TOTAL_WIDTH;
+      if (usableWidth < 180) {
+        return;
+      }
+      const startX = e.clientX;
+      const startRatios: [number, number, number] = [...ratios];
+
+      setDraggingDivider(divider);
+      document.body.style.cursor = 'col-resize';
+      document.body.style.userSelect = 'none';
+
+      const onMove = (ev: MouseEvent) => {
+        setRatios(computeThreePaneRatios(startRatios, divider, ev.clientX - startX, usableWidth));
+      };
+      const onUp = () => {
+        setDraggingDivider(null);
+        document.body.style.cursor = '';
+        document.body.style.userSelect = '';
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+      };
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp);
+    },
+    [ratios]
+  );
+
+  const resetRatios = () => setRatios([...DEFAULT_MERGE_RATIOS]);
 
   const buildFinalContent = (): string => {
     const allLines: string[] = [];
@@ -112,8 +302,17 @@ export const ThreePaneMergeView: React.FC<ThreePaneMergeViewProps> = ({
     );
   }
 
+  const gridVars = {
+    '--ig-merge-left': `${ratios[0]}fr`,
+    '--ig-merge-center': `${ratios[1]}fr`,
+    '--ig-merge-right': `${ratios[2]}fr`,
+  } as React.CSSProperties;
+
   return (
-    <div className="ig-merge-root">
+    <div
+      className={`ig-merge-root${draggingDivider ? ` dragging-${draggingDivider}` : ''}`}
+      style={gridVars}
+    >
       {/* Top IDEA Merge Toolbar */}
       <div className="ig-merge-toolbar">
         <strong style={{ fontSize: 12 }}>{payload.path}</strong>
@@ -131,6 +330,25 @@ export const ThreePaneMergeView: React.FC<ThreePaneMergeViewProps> = ({
             ))}
           </select>
         )}
+
+        <button
+          type="button"
+          className="ig-icon-btn"
+          disabled={interactiveChunks.length === 0}
+          title="上一处变更/冲突 (Shift+F7)"
+          onClick={() => jumpToChange(activeConflictIdx - 1)}
+        >
+          <IconArrowUp size={13} />
+        </button>
+        <button
+          type="button"
+          className="ig-icon-btn"
+          disabled={interactiveChunks.length === 0}
+          title="下一处变更/冲突 (F7)"
+          onClick={() => jumpToChange(activeConflictIdx + 1)}
+        >
+          <IconArrowDown size={13} />
+        </button>
 
         <button
           type="button"
@@ -159,7 +377,12 @@ export const ThreePaneMergeView: React.FC<ThreePaneMergeViewProps> = ({
 
         <div style={{ flex: 1 }} />
 
-        <span style={{ fontSize: 12, color: unresolvedCount > 0 ? 'var(--ig-status-conflict)' : 'var(--ig-status-added)' }}>
+        <span
+          style={{
+            fontSize: 12,
+            color: unresolvedCount > 0 ? 'var(--ig-status-conflict)' : 'var(--ig-status-added)',
+          }}
+        >
           {unresolvedCount > 0 ? `剩余 ${unresolvedCount} 处未处理` : '全部更改已解决'}
         </span>
 
@@ -173,34 +396,70 @@ export const ThreePaneMergeView: React.FC<ThreePaneMergeViewProps> = ({
         </button>
       </div>
 
-      {/* Three-Pane Headers */}
+      {/* Three-Pane Headers with Draggable Dividers */}
       <div className="ig-merge-headers">
         <div className="ig-merge-header-cell">{payload.yoursLabel}</div>
-        <div />
+        <div
+          className="ig-merge-header-divider left"
+          title="拖动调整左/中栏宽度（双击恢复默认）"
+          onMouseDown={(e) => startDividerDrag(e, 'left')}
+          onDoubleClick={resetRatios}
+        />
         <div className="ig-merge-header-cell">{payload.baseLabel}</div>
-        <div />
+        <div
+          className="ig-merge-header-divider right"
+          title="拖动调整中/右栏宽度（双击恢复默认）"
+          onMouseDown={(e) => startDividerDrag(e, 'right')}
+          onDoubleClick={resetRatios}
+        />
         <div className="ig-merge-header-cell">{payload.theirsLabel}</div>
       </div>
 
       {/* Three-Pane Chunks */}
-      <div className="ig-merge-body">
+      <div ref={bodyRef} className="ig-merge-body">
         {chunks.map((chunk) => {
           const isInteractive = chunk.kind !== 'equal';
           const isConflict = chunk.kind === 'conflict';
+          const showLeftActions = isInteractive && (chunk.kind === 'yours' || isConflict) && !chunk.leftResolved;
+          const showRightActions = isInteractive && (chunk.kind === 'theirs' || isConflict) && !chunk.rightResolved;
+
+          const leftRelative = showLeftActions && canInsertRelativeForSide(chunk, 'left');
+          const rightRelative = showRightActions && canInsertRelativeForSide(chunk, 'right');
+          const hint = insertHints[chunk.id] ?? 'below';
+          const leftDir: MergeInsertPosition = leftRelative ? hint : 'replace';
+          const rightDir: MergeInsertPosition = rightRelative ? hint : 'replace';
+
+          const leftTooltip =
+            leftDir === 'above'
+              ? '在上方插入本地更改 (Yours)'
+              : leftDir === 'below'
+                ? '在下方追加本地更改 (Yours)'
+                : '接受本地更改 (Yours)';
+          const rightTooltip =
+            rightDir === 'above'
+              ? '在上方插入传入更改 (Theirs)'
+              : rightDir === 'below'
+                ? '在下方追加传入更改 (Theirs)'
+                : '接受传入更改 (Theirs)';
+
           const leftPaneCls = !isInteractive
             ? ''
-            : isConflict && !chunk.resolved
-              ? 'conflict-bg'
-              : chunk.kind === 'yours' || isConflict
-                ? 'yours-changed'
-                : '';
+            : chunk.leftResolved
+              ? 'side-resolved'
+              : isConflict
+                ? 'conflict-bg'
+                : chunk.kind === 'yours'
+                  ? 'yours-changed'
+                  : '';
           const rightPaneCls = !isInteractive
             ? ''
-            : isConflict && !chunk.resolved
-              ? 'conflict-bg'
-              : chunk.kind === 'theirs' || isConflict
-                ? 'theirs-changed'
-                : '';
+            : chunk.rightResolved
+              ? 'side-resolved'
+              : isConflict
+                ? 'conflict-bg'
+                : chunk.kind === 'theirs'
+                  ? 'theirs-changed'
+                  : '';
           const centerPaneCls = !isInteractive
             ? ''
             : chunk.resolved
@@ -209,9 +468,23 @@ export const ThreePaneMergeView: React.FC<ThreePaneMergeViewProps> = ({
                 ? 'conflict-bg'
                 : '';
 
+          const insertLineCls =
+            hoveredTarget?.chunkId === chunk.id
+              ? hoveredTarget.pos === 'above'
+                ? ' insert-preview-above'
+                : ' insert-preview-below'
+              : '';
+
           return (
             <div
               key={chunk.id}
+              ref={(el) => {
+                if (el) {
+                  chunkElMapRef.current.set(chunk.id, el);
+                } else {
+                  chunkElMapRef.current.delete(chunk.id);
+                }
+              }}
               className={`ig-merge-chunk${isConflict ? ' conflict' : ''}${chunk.resolved ? ' resolved' : ''}`}
             >
               {/* Left Pane: Yours */}
@@ -231,40 +504,64 @@ export const ThreePaneMergeView: React.FC<ThreePaneMergeViewProps> = ({
                 )}
               </div>
 
-              {/* Left Action Gutter */}
-              <div className="ig-merge-gutter">
-                {isInteractive && (chunk.kind === 'yours' || isConflict) && (
-                  <>
+              {/* Left Action Gutter (draggable splitter + sticky dynamic arrows) */}
+              <div
+                className="ig-merge-gutter left"
+                onMouseDown={(e) => startDividerDrag(e, 'left')}
+                onDoubleClick={resetRatios}
+                onMouseMove={(e) => showLeftActions && handleGutterPointerMove(chunk, 'left', e)}
+                onMouseLeave={() =>
+                  setHoveredTarget((cur) => (cur?.chunkId === chunk.id ? null : cur))
+                }
+              >
+                {showLeftActions && (
+                  <div className="ig-merge-gutter-sticky">
                     <button
                       type="button"
                       className="ig-merge-arrow-btn"
-                      title={chunk.resolved ? '追加本地更改 (Yours)' : '接受本地更改 (Yours)'}
-                      onClick={() =>
-                        applyChunkAction(chunk.id, chunk.resolved ? 'append-yours' : 'yours')
-                      }
+                      data-side="left"
+                      data-dir={leftDir}
+                      data-tooltip={leftTooltip}
+                      aria-label={leftTooltip}
+                      onMouseMove={(e) => {
+                        e.stopPropagation();
+                        handleGutterPointerMove(chunk, 'left', e);
+                      }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleSideAction(chunk.id, 'left', 'apply', leftDir);
+                      }}
                     >
-                      &raquo;
+                      <MergeArrowGlyph side="left" direction={leftDir} />
                     </button>
                     <button
                       type="button"
                       className="ig-merge-arrow-btn ignore"
-                      title="忽略此更改"
-                      onClick={() => applyChunkAction(chunk.id, 'ignore')}
+                      title="忽略本地更改 (Yours)"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleSideAction(chunk.id, 'left', 'ignore');
+                      }}
                     >
                       &times;
                     </button>
-                  </>
+                  </div>
                 )}
               </div>
 
               {/* Center Pane: Editable Result */}
-              <div className={`ig-merge-pane ${centerPaneCls}`}>
+              <div className={`ig-merge-pane ${centerPaneCls}${insertLineCls}`}>
                 {isInteractive ? (
                   <textarea
                     className="ig-merge-result-editor"
                     rows={Math.max(1, chunk.resultLines.length, chunk.yoursLines.length, chunk.theirsLines.length)}
                     value={chunk.resultLines.join('\n')}
-                    onChange={(e) => updateManualResult(chunk.id, e.target.value)}
+                    onChange={(e) => {
+                      handleManualEdit(chunk.id, e.target.value);
+                      syncCaretInsertHint(chunk.id, e.currentTarget);
+                    }}
+                    onKeyUp={(e) => syncCaretInsertHint(chunk.id, e.currentTarget)}
+                    onClick={(e) => syncCaretInsertHint(chunk.id, e.currentTarget)}
                     spellCheck={false}
                   />
                 ) : (
@@ -276,29 +573,48 @@ export const ThreePaneMergeView: React.FC<ThreePaneMergeViewProps> = ({
                 )}
               </div>
 
-              {/* Right Action Gutter */}
-              <div className="ig-merge-gutter">
-                {isInteractive && (chunk.kind === 'theirs' || isConflict) && (
-                  <>
+              {/* Right Action Gutter (draggable splitter + sticky dynamic arrows) */}
+              <div
+                className="ig-merge-gutter right"
+                onMouseDown={(e) => startDividerDrag(e, 'right')}
+                onDoubleClick={resetRatios}
+                onMouseMove={(e) => showRightActions && handleGutterPointerMove(chunk, 'right', e)}
+                onMouseLeave={() =>
+                  setHoveredTarget((cur) => (cur?.chunkId === chunk.id ? null : cur))
+                }
+              >
+                {showRightActions && (
+                  <div className="ig-merge-gutter-sticky">
                     <button
                       type="button"
                       className="ig-merge-arrow-btn"
-                      title={chunk.resolved ? '追加传入更改 (Theirs)' : '接受传入更改 (Theirs)'}
-                      onClick={() =>
-                        applyChunkAction(chunk.id, chunk.resolved ? 'append-theirs' : 'theirs')
-                      }
+                      data-side="right"
+                      data-dir={rightDir}
+                      data-tooltip={rightTooltip}
+                      aria-label={rightTooltip}
+                      onMouseMove={(e) => {
+                        e.stopPropagation();
+                        handleGutterPointerMove(chunk, 'right', e);
+                      }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleSideAction(chunk.id, 'right', 'apply', rightDir);
+                      }}
                     >
-                      &laquo;
+                      <MergeArrowGlyph side="right" direction={rightDir} />
                     </button>
                     <button
                       type="button"
                       className="ig-merge-arrow-btn ignore"
-                      title="忽略此更改"
-                      onClick={() => applyChunkAction(chunk.id, 'ignore')}
+                      title="忽略传入更改 (Theirs)"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleSideAction(chunk.id, 'right', 'ignore');
+                      }}
                     >
                       &times;
                     </button>
-                  </>
+                  </div>
                 )}
               </div>
 
@@ -326,7 +642,7 @@ export const ThreePaneMergeView: React.FC<ThreePaneMergeViewProps> = ({
       {/* Footer Apply Actions */}
       <div className="ig-merge-footer">
         <span style={{ fontSize: 11, color: 'var(--ig-fg-muted)' }}>
-          提示：点击 &raquo; / &laquo; 采纳单侧更改，或直接在中间结果栏自由编辑
+          提示：点击箭头采纳（上下移动可切换插入上方 / 追加下方）；删除中间已应用内容将重新显示箭头；拖动分割栏调整栏宽
         </span>
         <div style={{ display: 'flex', gap: 8 }}>
           <button

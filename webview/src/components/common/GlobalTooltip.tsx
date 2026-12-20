@@ -63,8 +63,12 @@ export const GlobalTooltip: React.FC = () => {
   }, [tip]);
 
   useEffect(() => {
+    const observerRef = { current: null as MutationObserver | null };
+
     const clear = () => {
       window.clearTimeout(timerRef.current);
+      observerRef.current?.disconnect();
+      observerRef.current = null;
       currentElRef.current = null;
       setTip(null);
     };
@@ -84,11 +88,27 @@ export const GlobalTooltip: React.FC = () => {
       }
 
       if (host === currentElRef.current) {
+        if (tipVisibleRef.current) {
+          setTip((prev) => (prev && prev.text !== text ? { ...prev, text } : prev));
+        }
         return;
       }
 
       window.clearTimeout(timerRef.current);
+      observerRef.current?.disconnect();
       currentElRef.current = host;
+
+      const mo = new MutationObserver(() => {
+        if (currentElRef.current !== host || !tipVisibleRef.current) {
+          return;
+        }
+        const latest = host.getAttribute('data-tooltip') || host.getAttribute('title') || '';
+        if (latest) {
+          setTip((prev) => (prev && prev.text !== latest ? { ...prev, text: latest } : prev));
+        }
+      });
+      mo.observe(host, { attributes: true, attributeFilter: ['data-tooltip', 'title'] });
+      observerRef.current = mo;
 
       const preferRight = Boolean(host.closest('.ig-branch-vbar'));
       const show = () => {
@@ -142,6 +162,7 @@ export const GlobalTooltip: React.FC = () => {
     window.addEventListener('blur', clear);
     return () => {
       window.clearTimeout(timerRef.current);
+      observerRef.current?.disconnect();
       document.removeEventListener('mouseover', onMouseOver, true);
       document.removeEventListener('mousemove', onMouseMove, true);
       document.documentElement.removeEventListener('mouseleave', onMouseLeaveDoc);
