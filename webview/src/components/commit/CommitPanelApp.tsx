@@ -310,8 +310,14 @@ export const CommitPanelApp: React.FC = () => {
         },
       },
       {
+        id: 'copyPatch',
+        label: '复制为 Patch 到剪贴板',
+        onClick: () =>
+          post({ type: 'createPatchFromWorking', paths: [file.path], copyToClipboard: true }),
+      },
+      {
         id: 'patch',
-        label: '创建补丁...',
+        label: '创建补丁文件...',
         onClick: () => post({ type: 'createPatchFromWorking', paths: [file.path] }),
       },
       { type: 'separator' },
@@ -1669,6 +1675,14 @@ export const CommitPanelApp: React.FC = () => {
               type="button"
               className="ig-mini-btn"
               style={{ marginLeft: 4, height: 23 }}
+              onClick={() => post({ type: 'shelfImportPatch' })}
+            >
+              导入补丁...
+            </button>
+            <button
+              type="button"
+              className="ig-mini-btn"
+              style={{ marginLeft: 4, height: 23 }}
               onClick={() => post({ type: 'applyPatch' })}
             >
               应用补丁...
@@ -1726,6 +1740,20 @@ export const CommitPanelApp: React.FC = () => {
                         }
                       >
                         仅应用
+                      </button>
+                      <button
+                        type="button"
+                        className="ig-mini-btn"
+                        onClick={() => post({ type: 'shelfAction', action: 'copyPatch', id: sh.id })}
+                      >
+                        复制 Patch
+                      </button>
+                      <button
+                        type="button"
+                        className="ig-mini-btn"
+                        onClick={() => post({ type: 'shelfAction', action: 'exportPatch', id: sh.id })}
+                      >
+                        导出...
                       </button>
                       <button
                         type="button"

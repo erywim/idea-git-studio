@@ -316,6 +316,7 @@ export interface ShelfEntry {
   dateFormatted: string;
   baseBranch: string;
   files: ChangedFile[];
+  source?: 'idea' | 'legacy';
 }
 
 export interface ConsoleEntry {
@@ -485,10 +486,11 @@ export type CommitPanelToExtMessage =
   | { type: 'openStashDiff'; stashIndex: number; file: ChangedFile; files: ChangedFile[]; activeIndex: number }
   /* Shelf */
   | { type: 'shelfCreate'; name: string; paths: string[] }
-  | { type: 'shelfAction'; action: 'unshelve' | 'delete'; id: string; removeAfter?: boolean }
+  | { type: 'shelfAction'; action: 'unshelve' | 'delete' | 'copyPatch' | 'exportPatch'; id: string; removeAfter?: boolean }
+  | { type: 'shelfImportPatch' }
   | { type: 'openShelfDiff'; shelfId: string; file: ChangedFile; files: ChangedFile[]; activeIndex: number }
   /* Patch */
-  | { type: 'createPatchFromWorking'; paths: string[] }
+  | { type: 'createPatchFromWorking'; paths: string[]; copyToClipboard?: boolean }
   | { type: 'applyPatch' }
   | { type: 'updatePreferences'; patch: Partial<UiPreferences> };
 

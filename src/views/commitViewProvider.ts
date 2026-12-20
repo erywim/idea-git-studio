@@ -634,7 +634,26 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
           }
           await this.ops.shelveChanges(repo.rootPath, msg.name, msg.paths);
           await this.hooks.onMutated();
-          this.post({ type: 'toast', level: 'info', message: '已搁置所选更改。' });
+          this.post({ type: 'toast', level: 'info', message: '已搁置所选更改到 .idea/shelf。' });
+          break;
+        }
+        case 'shelfImportPatch': {
+          if (!repo) {
+            return;
+          }
+          const picked = await vscode.window.showOpenDialog({
+            canSelectMany: false,
+            filters: { 'Patch Files': ['patch', 'diff'] },
+            openLabel: '导入到搁置 (Shelf)',
+          });
+          if (!picked?.[0]) {
+            return;
+          }
+          const patchText = await fs.readFile(picked[0].fsPath, 'utf8');
+          const defaultName = path.basename(picked[0].fsPath).replace(/\.(patch|diff)$/i, '');
+          await this.ops.importPatchToShelf(repo.rootPath, defaultName, patchText);
+          await this.hooks.onMutated();
+          this.post({ type: 'toast', level: 'info', message: `已导入补丁 "${defaultName}" 到搁置。` });
           break;
         }
         case 'shelfAction': {
@@ -649,11 +668,31 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
               this.hooks.buildOpCallbacks(repo.rootPath)
             );
             this.post({ type: 'toast', level: 'info', message: '已取消搁置并恢复更改到工作区。' });
+            await this.hooks.onMutated();
+          } else if (msg.action === 'copyPatch') {
+            const data = await this.ops.getShelfPatch(repo.rootPath, msg.id);
+            if (data?.patch) {
+              await vscode.env.clipboard.writeText(data.patch);
+              this.post({ type: 'toast', level: 'info', message: `已将 "${data.name}" 的补丁复制到剪贴板。` });
+            }
+          } else if (msg.action === 'exportPatch') {
+            const data = await this.ops.getShelfPatch(repo.rootPath, msg.id);
+            if (data?.patch) {
+              const safeName = data.name.replace(/[^a-zA-Z0-9._\-\u4e00-\u9fa5]+/g, '_') || 'shelf';
+              const uri = await vscode.window.showSaveDialog({
+                defaultUri: vscode.Uri.file(path.join(repo.rootPath, `${safeName}.patch`)),
+                filters: { 'Patch Files': ['patch', 'diff'] },
+              });
+              if (uri) {
+                await fs.writeFile(uri.fsPath, data.patch, 'utf8');
+                this.post({ type: 'toast', level: 'info', message: `已导出补丁到 ${uri.fsPath}` });
+              }
+            }
           } else {
             await this.ops.deleteShelf(repo.rootPath, msg.id);
             this.post({ type: 'toast', level: 'info', message: '已删除搁置项。' });
+            await this.hooks.onMutated();
           }
-          await this.hooks.onMutated();
           break;
         }
         case 'openShelfDiff': {
@@ -675,6 +714,11 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
           const patch = await this.ops.createPatchFromWorking(repo.rootPath, msg.paths);
           if (!patch.trim()) {
             this.post({ type: 'toast', level: 'warning', message: '没有可生成补丁的更改内容。' });
+            return;
+          }
+          if (msg.copyToClipboard) {
+            await vscode.env.clipboard.writeText(patch);
+            this.post({ type: 'toast', level: 'info', message: '已将所选更改复制为 Patch 到剪贴板。' });
             return;
           }
           const uri = await vscode.window.showSaveDialog({

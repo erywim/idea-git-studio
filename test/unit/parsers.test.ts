@@ -8,7 +8,7 @@ import { DEFAULT_LOG_FILTER } from '../../src/protocol/messages';
 import { suggestWorktreePath } from '../../src/git/operations';
 import { parseBranchesOutput, parseRemotesOutput, parseUpstreamTrack, parseWorktreesOutput } from '../../src/git/refs';
 import { buildRemoteLink, parseRemoteWebUrl } from '../../src/git/remoteUrl';
-import { parsePorcelainV2Status } from '../../src/git/status';
+import { parseFilesFromPatch, parsePorcelainV2Status } from '../../src/git/status';
 
 describe('dateFormat (IDEA Chinese & English rules)', () => {
   const now = new Date(2026, 11, 19, 22, 18, 0); // 2026-12-19 22:18:00
@@ -220,5 +220,42 @@ describe('git parsers (refs, log, status, blame, remoteUrl)', () => {
       suggestWorktreePath('/Users/dev/myProject', 'fix/web-base-image-mirror'),
       '/Users/dev/myProject-fix-web-base-image-mirror'
     );
+  });
+
+  it('parses file entries and line stats from both Git and IntelliJ IDEA shelf patches', () => {
+    const patch = [
+      'Index: src/idea.ts',
+      '--- a/src/idea.ts',
+      '+++ b/src/idea.ts',
+      '@@ -1,2 +1,3 @@',
+      ' const a = 1;',
+      '-const b = 2;',
+      '+const b = 3;',
+      '+const c = 4;',
+      'diff --git a/src/new.ts b/src/new.ts',
+      'new file mode 100644',
+      '--- /dev/null',
+      '+++ b/src/new.ts',
+      '@@ -0,0 +1,2 @@',
+      '+export const x = 1;',
+      '+export const y = 2;',
+    ].join('\n');
+
+    const files = parseFilesFromPatch(patch);
+    assert.equal(files.length, 2);
+    assert.deepEqual(files[0], {
+      path: 'src/idea.ts',
+      oldPath: undefined,
+      status: 'M',
+      additions: 2,
+      deletions: 1,
+    });
+    assert.deepEqual(files[1], {
+      path: 'src/new.ts',
+      oldPath: undefined,
+      status: 'A',
+      additions: 2,
+      deletions: 0,
+    });
   });
 });

@@ -242,15 +242,270 @@ export interface StoredShelfMeta {
   patchFile: string;
 }
 
-async function resolveShelfDir(cli: GitCli, repoRoot: string): Promise<string> {
+async function resolveGitDir(cli: GitCli, repoRoot: string): Promise<string> {
   const gitDirRes = await cli.exec(['rev-parse', '--git-dir'], {
     cwd: repoRoot,
     silent: true,
     allowNonZero: true,
   });
   const gitDirRaw = gitDirRes.stdout.trim() || '.git';
-  const gitDir = path.isAbsolute(gitDirRaw) ? gitDirRaw : path.resolve(repoRoot, gitDirRaw);
+  return path.isAbsolute(gitDirRaw) ? gitDirRaw : path.resolve(repoRoot, gitDirRaw);
+}
+
+async function resolveLegacyShelfDir(cli: GitCli, repoRoot: string): Promise<string> {
+  const gitDir = await resolveGitDir(cli, repoRoot);
   return path.join(gitDir, 'idea-git-shelf');
+}
+
+function resolveIdeaShelfDir(repoRoot: string): string {
+  return path.join(repoRoot, '.idea', 'shelf');
+}
+
+function escapeXmlAttr(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function unescapeXmlAttr(value: string): string {
+  return value
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+}
+
+function sanitizeIdeaShelfName(name: string): string {
+  const cleaned = name
+    .trim()
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+    .replace(/\s+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 96);
+  return cleaned || `Shelved_${Date.now()}`;
+}
+
+export function parseFilesFromPatch(patchContent: string): ChangedFile[] {
+  const files: ChangedFile[] = [];
+  const lines = patchContent.split(/\r?\n/);
+
+  let curPath: string | null = null;
+  let curOldPath: string | undefined;
+  let curStatus: ChangedFile['status'] = 'M';
+  let curAdd = 0;
+  let curDel = 0;
+  let inHunk = false;
+
+  const flush = () => {
+    if (!curPath) {
+      return;
+    }
+    const clean = curPath.replace(/^[ab]\//, '');
+    if (clean && !files.some((f) => f.path === clean)) {
+      files.push({
+        path: clean,
+        oldPath: curOldPath ? curOldPath.replace(/^[ab]\//, '') : undefined,
+        status: curStatus,
+        additions: curAdd,
+        deletions: curDel,
+      });
+    }
+    curPath = null;
+    curOldPath = undefined;
+    curStatus = 'M';
+    curAdd = 0;
+    curDel = 0;
+    inHunk = false;
+  };
+
+  for (const line of lines) {
+    if (line.startsWith('diff --git ')) {
+      flush();
+      const match = line.match(/^diff --git a\/(.+?) b\/(.+)$/);
+      if (match) {
+        curOldPath = match[1] !== match[2] ? match[1] : undefined;
+        curPath = match[2];
+      }
+      continue;
+    }
+    if (line.startsWith('Index: ')) {
+      flush();
+      curPath = line.slice('Index: '.length).trim();
+      continue;
+    }
+    if (line.startsWith('new file mode ')) {
+      curStatus = 'A';
+      continue;
+    }
+    if (line.startsWith('deleted file mode ')) {
+      curStatus = 'D';
+      continue;
+    }
+    if (line.startsWith('rename from ')) {
+      curOldPath = line.slice('rename from '.length).trim();
+      curStatus = 'R';
+      continue;
+    }
+    if (line.startsWith('rename to ')) {
+      curPath = line.slice('rename to '.length).trim();
+      curStatus = 'R';
+      continue;
+    }
+    if (line.startsWith('--- ')) {
+      const target = line.slice(4).split('\t')[0].trim();
+      if (target === '/dev/null') {
+        curStatus = 'A';
+      } else if (!curPath) {
+        curPath = target.replace(/^a\//, '');
+      }
+      continue;
+    }
+    if (line.startsWith('+++ ')) {
+      const target = line.slice(4).split('\t')[0].trim();
+      if (target === '/dev/null') {
+        curStatus = 'D';
+      } else {
+        curPath = target.replace(/^b\//, '');
+      }
+      continue;
+    }
+    if (line.startsWith('@@ ')) {
+      inHunk = true;
+      continue;
+    }
+    if (inHunk) {
+      if (line.startsWith('+') && !line.startsWith('+++')) {
+        curAdd++;
+      } else if (line.startsWith('-') && !line.startsWith('---')) {
+        curDel++;
+      }
+    }
+  }
+  flush();
+  return files;
+}
+
+async function ensureIdeaShelfExcluded(cli: GitCli, repoRoot: string): Promise<void> {
+  try {
+    const commonDirRes = await cli.exec(['rev-parse', '--git-common-dir'], {
+      cwd: repoRoot,
+      silent: true,
+      allowNonZero: true,
+    });
+    const raw = commonDirRes.stdout.trim();
+    const commonDir = raw
+      ? path.isAbsolute(raw)
+        ? raw
+        : path.resolve(repoRoot, raw)
+      : await resolveGitDir(cli, repoRoot);
+    const excludePath = path.join(commonDir, 'info', 'exclude');
+    await fs.mkdir(path.dirname(excludePath), { recursive: true });
+    let existing = '';
+    try {
+      existing = await fs.readFile(excludePath, 'utf8');
+    } catch {
+      existing = '';
+    }
+    if (!existing.split(/\r?\n/).some((l) => l.trim() === '.idea/shelf/')) {
+      const prefix = existing.length > 0 && !existing.endsWith('\n') ? '\n' : '';
+      await fs.writeFile(excludePath, `${existing}${prefix}.idea/shelf/\n`, 'utf8');
+    }
+  } catch {
+    // Non-fatal: .idea/shelf still works even if info/exclude is read-only
+  }
+}
+
+async function loadIdeaShelves(repoRoot: string, locale: Locale): Promise<ShelfEntry[]> {
+  const shelfDir = resolveIdeaShelfDir(repoRoot);
+  let entries: string[];
+  try {
+    entries = await fs.readdir(shelfDir);
+  } catch {
+    return [];
+  }
+
+  const results: ShelfEntry[] = [];
+  const xmlFiles = entries.filter((f) => f.endsWith('.xml'));
+
+  for (const xmlName of xmlFiles) {
+    const slug = xmlName.slice(0, -4);
+    try {
+      const xml = await fs.readFile(path.join(shelfDir, xmlName), 'utf8');
+      if (/recycled="true"/i.test(xml)) {
+        continue;
+      }
+      const descMatch = xml.match(/<option\s+name="DESCRIPTION"\s+value="([^"]*)"/i);
+      const nameMatch = xml.match(/<changelist[^>]*\bname="([^"]*)"/i);
+      const dateMatch = xml.match(/<changelist[^>]*\bdate="(\d+)"/i);
+      const pathMatch = xml.match(/<option\s+name="PATH"\s+value="([^"]*)"/i);
+
+      const displayName =
+        (descMatch && unescapeXmlAttr(descMatch[1]).trim()) ||
+        (nameMatch && unescapeXmlAttr(nameMatch[1]).trim()) ||
+        slug;
+
+      let patchPath = path.join(shelfDir, slug, 'shelved.patch');
+      if (pathMatch?.[1]) {
+        const rawOptPath = unescapeXmlAttr(pathMatch[1]).replace(/^\$PROJECT_DIR\$\/?/, '');
+        const candidate = path.resolve(repoRoot, rawOptPath);
+        if (candidate.startsWith(`${path.resolve(repoRoot)}${path.sep}`)) {
+          patchPath = candidate;
+        }
+      }
+
+      let patch = '';
+      try {
+        patch = await fs.readFile(patchPath, 'utf8');
+      } catch {
+        continue;
+      }
+
+      const stat = await fs.stat(patchPath).catch(() => null);
+      const createdAt = dateMatch ? Number(dateMatch[1]) : (stat?.mtimeMs ?? Date.now());
+      const files = parseFilesFromPatch(patch);
+
+      results.push({
+        id: `idea:${slug}`,
+        name: displayName,
+        createdAt,
+        dateFormatted: formatIdeaDate(Math.floor(createdAt / 1000), locale),
+        baseBranch: 'IDEA Shelf',
+        files,
+        source: 'idea',
+      });
+    } catch {
+      // Skip malformed XML entries
+    }
+  }
+
+  // Also detect standalone .patch files placed directly inside .idea/shelf/ (classic IDEA format)
+  const knownSlugs = new Set(xmlFiles.map((f) => f.slice(0, -4)));
+  for (const file of entries.filter((f) => f.endsWith('.patch'))) {
+    const slug = file.slice(0, -6);
+    if (knownSlugs.has(slug)) {
+      continue;
+    }
+    try {
+      const fullPath = path.join(shelfDir, file);
+      const [patch, stat] = await Promise.all([fs.readFile(fullPath, 'utf8'), fs.stat(fullPath)]);
+      results.push({
+        id: `idea-patch:${file}`,
+        name: slug.replace(/_/g, ' '),
+        createdAt: stat.mtimeMs,
+        dateFormatted: formatIdeaDate(Math.floor(stat.mtimeMs / 1000), locale),
+        baseBranch: 'IDEA Shelf',
+        files: parseFilesFromPatch(patch),
+        source: 'idea',
+      });
+    } catch {
+      // ignore
+    }
+  }
+
+  return results;
 }
 
 export async function loadShelves(
@@ -258,22 +513,28 @@ export async function loadShelves(
   repoRoot: string,
   locale: Locale
 ): Promise<ShelfEntry[]> {
-  const dir = await resolveShelfDir(cli, repoRoot);
-  const indexPath = path.join(dir, 'index.json');
+  const ideaShelves = await loadIdeaShelves(repoRoot, locale);
+
+  const legacyDir = await resolveLegacyShelfDir(cli, repoRoot);
+  const indexPath = path.join(legacyDir, 'index.json');
+  let legacyShelves: ShelfEntry[] = [];
   try {
     const raw = await fs.readFile(indexPath, 'utf8');
     const items = JSON.parse(raw) as StoredShelfMeta[];
-    return items.map((item) => ({
+    legacyShelves = items.map((item) => ({
       id: item.id,
       name: item.name,
       createdAt: item.createdAt,
       dateFormatted: formatIdeaDate(Math.floor(item.createdAt / 1000), locale),
       baseBranch: item.baseBranch,
       files: item.files,
+      source: 'legacy',
     }));
   } catch {
-    return [];
+    legacyShelves = [];
   }
+
+  return [...ideaShelves, ...legacyShelves].sort((a, b) => b.createdAt - a.createdAt);
 }
 
 export async function readShelfPatch(
@@ -281,7 +542,64 @@ export async function readShelfPatch(
   repoRoot: string,
   shelfId: string
 ): Promise<{ meta: StoredShelfMeta; patch: string } | null> {
-  const dir = await resolveShelfDir(cli, repoRoot);
+  if (shelfId.startsWith('idea:')) {
+    const slug = shelfId.slice('idea:'.length);
+    const shelfDir = resolveIdeaShelfDir(repoRoot);
+    const xmlPath = path.join(shelfDir, `${slug}.xml`);
+    try {
+      const xml = await fs.readFile(xmlPath, 'utf8');
+      const descMatch = xml.match(/<option\s+name="DESCRIPTION"\s+value="([^"]*)"/i);
+      const dateMatch = xml.match(/<changelist[^>]*\bdate="(\d+)"/i);
+      const pathMatch = xml.match(/<option\s+name="PATH"\s+value="([^"]*)"/i);
+
+      let patchPath = path.join(shelfDir, slug, 'shelved.patch');
+      if (pathMatch?.[1]) {
+        const rawOptPath = unescapeXmlAttr(pathMatch[1]).replace(/^\$PROJECT_DIR\$\/?/, '');
+        const candidate = path.resolve(repoRoot, rawOptPath);
+        if (candidate.startsWith(`${path.resolve(repoRoot)}${path.sep}`)) {
+          patchPath = candidate;
+        }
+      }
+      const patch = await fs.readFile(patchPath, 'utf8');
+      const files = parseFilesFromPatch(patch);
+      return {
+        meta: {
+          id: shelfId,
+          name: (descMatch && unescapeXmlAttr(descMatch[1]).trim()) || slug,
+          createdAt: dateMatch ? Number(dateMatch[1]) : Date.now(),
+          baseBranch: 'IDEA Shelf',
+          files,
+          patchFile: patchPath,
+        },
+        patch,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  if (shelfId.startsWith('idea-patch:')) {
+    const fileName = shelfId.slice('idea-patch:'.length);
+    const fullPath = path.join(resolveIdeaShelfDir(repoRoot), fileName);
+    try {
+      const [patch, stat] = await Promise.all([fs.readFile(fullPath, 'utf8'), fs.stat(fullPath)]);
+      return {
+        meta: {
+          id: shelfId,
+          name: fileName.replace(/\.patch$/, ''),
+          createdAt: stat.mtimeMs,
+          baseBranch: 'IDEA Shelf',
+          files: parseFilesFromPatch(patch),
+          patchFile: fullPath,
+        },
+        patch,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  const dir = await resolveLegacyShelfDir(cli, repoRoot);
   const indexPath = path.join(dir, 'index.json');
   try {
     const raw = await fs.readFile(indexPath, 'utf8');
@@ -297,6 +615,20 @@ export async function readShelfPatch(
   }
 }
 
+async function getUniqueIdeaShelfSlug(shelfDir: string, baseSlug: string): Promise<string> {
+  let candidate = baseSlug;
+  let counter = 1;
+  while (true) {
+    try {
+      await fs.access(path.join(shelfDir, `${candidate}.xml`));
+      candidate = `${baseSlug}_${counter}`;
+      counter++;
+    } catch {
+      return candidate;
+    }
+  }
+}
+
 export async function saveShelf(
   cli: GitCli,
   repoRoot: string,
@@ -305,31 +637,37 @@ export async function saveShelf(
   files: ChangedFile[],
   patchContent: string
 ): Promise<StoredShelfMeta> {
-  const dir = await resolveShelfDir(cli, repoRoot);
-  await fs.mkdir(dir, { recursive: true });
-  const id = `shelf-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-  const patchFile = `${id}.patch`;
-  await fs.writeFile(path.join(dir, patchFile), patchContent, 'utf8');
+  const shelfDir = resolveIdeaShelfDir(repoRoot);
+  await fs.mkdir(shelfDir, { recursive: true });
+  await ensureIdeaShelfExcluded(cli, repoRoot);
 
-  const indexPath = path.join(dir, 'index.json');
-  let items: StoredShelfMeta[] = [];
-  try {
-    items = JSON.parse(await fs.readFile(indexPath, 'utf8')) as StoredShelfMeta[];
-  } catch {
-    items = [];
-  }
+  const displayName = name.trim() || `搁置更改 ${new Date().toLocaleTimeString()}`;
+  const slug = await getUniqueIdeaShelfSlug(shelfDir, sanitizeIdeaShelfName(displayName));
+  const entryDir = path.join(shelfDir, slug);
+  await fs.mkdir(entryDir, { recursive: true });
 
-  const meta: StoredShelfMeta = {
-    id,
-    name: name.trim() || `搁置更改 ${new Date().toLocaleTimeString()}`,
-    createdAt: Date.now(),
-    baseBranch,
-    files,
-    patchFile,
+  const patchPath = path.join(entryDir, 'shelved.patch');
+  await fs.writeFile(patchPath, patchContent, 'utf8');
+
+  const createdAt = Date.now();
+  const xmlContent = [
+    `<changelist name="${escapeXmlAttr(slug)}" date="${createdAt}" recycled="false">`,
+    `  <option name="PATH" value="$PROJECT_DIR$/.idea/shelf/${escapeXmlAttr(slug)}/shelved.patch" />`,
+    `  <option name="DESCRIPTION" value="${escapeXmlAttr(displayName)}" />`,
+    `</changelist>`,
+    '',
+  ].join('\n');
+  await fs.writeFile(path.join(shelfDir, `${slug}.xml`), xmlContent, 'utf8');
+
+  const parsedFiles = files.length > 0 ? files : parseFilesFromPatch(patchContent);
+  return {
+    id: `idea:${slug}`,
+    name: displayName,
+    createdAt,
+    baseBranch: baseBranch || 'IDEA Shelf',
+    files: parsedFiles,
+    patchFile: patchPath,
   };
-  items.unshift(meta);
-  await fs.writeFile(indexPath, JSON.stringify(items, null, 2), 'utf8');
-  return meta;
 }
 
 export async function removeShelfEntry(
@@ -337,7 +675,21 @@ export async function removeShelfEntry(
   repoRoot: string,
   shelfId: string
 ): Promise<void> {
-  const dir = await resolveShelfDir(cli, repoRoot);
+  if (shelfId.startsWith('idea:')) {
+    const slug = shelfId.slice('idea:'.length);
+    const shelfDir = resolveIdeaShelfDir(repoRoot);
+    await fs.rm(path.join(shelfDir, slug), { recursive: true, force: true }).catch(() => {});
+    await fs.unlink(path.join(shelfDir, `${slug}.xml`)).catch(() => {});
+    return;
+  }
+
+  if (shelfId.startsWith('idea-patch:')) {
+    const fileName = shelfId.slice('idea-patch:'.length);
+    await fs.unlink(path.join(resolveIdeaShelfDir(repoRoot), fileName)).catch(() => {});
+    return;
+  }
+
+  const dir = await resolveLegacyShelfDir(cli, repoRoot);
   const indexPath = path.join(dir, 'index.json');
   try {
     const items = JSON.parse(await fs.readFile(indexPath, 'utf8')) as StoredShelfMeta[];

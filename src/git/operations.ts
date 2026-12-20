@@ -1437,6 +1437,23 @@ export class GitOperations {
     await removeShelfEntry(this.cli, repoRoot, shelfId);
   }
 
+  async getShelfPatch(repoRoot: string, shelfId: string): Promise<{ name: string; patch: string } | null> {
+    const data = await readShelfPatch(this.cli, repoRoot, shelfId);
+    if (!data) {
+      return null;
+    }
+    return { name: data.meta.name, patch: data.patch };
+  }
+
+  async importPatchToShelf(repoRoot: string, name: string, patchContent: string): Promise<string> {
+    if (!patchContent.trim()) {
+      throw new Error('补丁文件内容为空');
+    }
+    const currentBranch = (await this.getCurrentBranch(repoRoot)) || 'IDEA Shelf';
+    const meta = await saveShelf(this.cli, repoRoot, name, currentBranch, [], patchContent);
+    return meta.id;
+  }
+
   async createPatchFromCommit(repoRoot: string, hash: string): Promise<string> {
     const res = await this.cli.exec(['format-patch', '-1', '--stdout', hash], { cwd: repoRoot });
     return res.stdout;

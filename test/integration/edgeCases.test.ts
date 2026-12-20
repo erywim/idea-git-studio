@@ -8,7 +8,7 @@ import { loadCommitDetails, loadFileDiff } from '../../src/git/details';
 import { loadCommitLog } from '../../src/git/log';
 import { GitOperations } from '../../src/git/operations';
 import { loadRefsSnapshot } from '../../src/git/refs';
-import { loadWorkingTreeStatus } from '../../src/git/status';
+import { loadShelves, loadWorkingTreeStatus } from '../../src/git/status';
 import { DEFAULT_LOG_FILTER } from '../../src/protocol/messages';
 import { buildBranchTree } from '../../webview/src/utils/branchTree';
 
@@ -666,5 +666,44 @@ describe('Edge Cases: Empty Repo, Detached HEAD, Binary Diff, Single-Hunk Revert
       ['c4: top', 'c1: base']
     );
     await assert.rejects(() => fs.access(path.join(repo, 'drop-me.txt')));
+  });
+
+  it('stores shelves in IntelliJ IDEA .idea/shelf format without polluting git status and imports patches', async () => {
+    const repo = path.join(tmpDir, 'idea-shelf-repo');
+    await fs.mkdir(repo, { recursive: true });
+    await cli.exec(['init', '-b', 'main'], { cwd: repo });
+    await cli.exec(['config', 'user.name', 'Test'], { cwd: repo });
+    await cli.exec(['config', 'user.email', 'test@example.com'], { cwd: repo });
+
+    await fs.writeFile(path.join(repo, 'app.ts'), 'export const n = 1;\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: repo });
+    await cli.exec(['commit', '-m', 'init'], { cwd: repo });
+
+    await fs.writeFile(path.join(repo, 'app.ts'), 'export const n = 42;\n', 'utf8');
+    await ops.shelveChanges(repo, 'IDEA Shelf Demo', ['app.ts']);
+
+    // Verify .idea/shelf XML + shelved.patch exist and git status remains completely clean
+    const xmlFiles = (await fs.readdir(path.join(repo, '.idea', 'shelf'))).filter((f) => f.endsWith('.xml'));
+    assert.equal(xmlFiles.length, 1);
+    const clean = await loadWorkingTreeStatus(cli, repo);
+    assert.equal(clean.unstagedFiles.length, 0);
+    assert.equal(clean.untrackedFiles.length, 0);
+
+    const shelves = await loadShelves(cli, repo, 'zh-CN');
+    assert.equal(shelves.length, 1);
+    assert.equal(shelves[0].source, 'idea');
+    assert.equal(shelves[0].name, 'IDEA Shelf Demo');
+    assert.equal(shelves[0].files[0].path, 'app.ts');
+
+    // Copy/export patch and import into a second shelf entry
+    const exported = await ops.getShelfPatch(repo, shelves[0].id);
+    assert.ok(exported?.patch.includes('+export const n = 42;'));
+
+    const importedId = await ops.importPatchToShelf(repo, 'Imported Patch', exported!.patch);
+    const shelvesAfterImport = await loadShelves(cli, repo, 'zh-CN');
+    assert.equal(shelvesAfterImport.length, 2);
+
+    await ops.unshelveChanges(repo, importedId, true);
+    assert.equal(await fs.readFile(path.join(repo, 'app.ts'), 'utf8'), 'export const n = 42;\n');
   });
 });
