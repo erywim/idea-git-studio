@@ -100,7 +100,7 @@ describe('Edge Cases: Empty Repo, Detached HEAD, Binary Diff, Single-Hunk Revert
   it('creates branch from remote with --no-track and cleanly deletes remote branch + prunes ref', async () => {
     const bareRemote = path.join(tmpDir, 'remote.git');
     const localRepo = path.join(tmpDir, 'local-remote-test');
-    await cli.exec(['init', '--bare', bareRemote], { cwd: tmpDir });
+    await cli.exec(['init', '--bare', '-b', 'main', bareRemote], { cwd: tmpDir });
     await cli.exec(['clone', bareRemote, localRepo], { cwd: tmpDir });
     await cli.exec(['config', 'user.name', 'Remote Tester'], { cwd: localRepo });
     await cli.exec(['config', 'user.email', 'remote@test.com'], { cwd: localRepo });
@@ -172,7 +172,7 @@ describe('Edge Cases: Empty Repo, Detached HEAD, Binary Diff, Single-Hunk Revert
     const bare = path.join(tmpDir, 'pull-remote.git');
     const cloneA = path.join(tmpDir, 'pull-a');
     const cloneB = path.join(tmpDir, 'pull-b');
-    await cli.exec(['init', '--bare', bare], { cwd: tmpDir });
+    await cli.exec(['init', '--bare', '-b', 'main', bare], { cwd: tmpDir });
     await cli.exec(['clone', bare, cloneA], { cwd: tmpDir });
     await cli.exec(['config', 'user.name', 'A'], { cwd: cloneA });
     await cli.exec(['config', 'user.email', 'a@test.com'], { cwd: cloneA });
@@ -241,7 +241,7 @@ describe('Edge Cases: Empty Repo, Detached HEAD, Binary Diff, Single-Hunk Revert
     const cloneA = path.join(tmpDir, 'upd-a');
     const cloneB = path.join(tmpDir, 'upd-b');
 
-    await cli.exec(['init', '--bare', bare], { cwd: tmpDir });
+    await cli.exec(['init', '--bare', '-b', 'main', bare], { cwd: tmpDir });
     await cli.exec(['clone', bare, cloneA], { cwd: tmpDir });
     await cli.exec(['config', 'user.name', 'A'], { cwd: cloneA });
     await cli.exec(['config', 'user.email', 'a@test.com'], { cwd: cloneA });
