@@ -46,12 +46,12 @@ export const UpdateProjectModal: React.FC<{
           [
             'merge',
             '拉取并合并 (Merge)',
-            '将远程传入的更改合并到当前分支 (git pull --no-rebase)。',
+            '将远程传入的更改合并到当前分支，自动临时储藏并恢复本地未提交更改 (git pull --no-rebase --autostash)。',
           ],
           [
             'rebase',
             '变基拉取 (Rebase)',
-            '将当前分支的本地提交变基到远程传入更改之上，保持线性历史 (git pull --rebase)。',
+            '将当前分支的本地提交变基到远程传入更改之上，自动临时储藏并恢复本地未提交更改 (git pull --rebase --autostash)。',
           ],
         ] as const
       ).map(([val, label, desc]) => (

@@ -194,7 +194,8 @@ describe('Edge Cases: Empty Repo, Detached HEAD, Binary Diff, Single-Hunk Revert
     await cli.exec(['add', '.'], { cwd: cloneB });
     await cli.exec(['commit', '-m', 'local-1'], { cwd: cloneB });
 
-    // 1. Rebase pull -> linear history (1 parent on HEAD)
+    // 1. Rebase pull with dirty unstaged changes -> autostashes, rebases linearly, and restores dirty changes
+    await fs.writeFile(path.join(cloneB, 'base.txt'), 'v1\ndirty-unstaged-edit\n', 'utf8');
     await ops.pull(cloneB, true);
     const afterRebase = await loadCommitLog(
       cli,
@@ -205,9 +206,11 @@ describe('Edge Cases: Empty Repo, Detached HEAD, Binary Diff, Single-Hunk Revert
     );
     assert.equal(afterRebase.rows[0].subject, 'local-1');
     assert.equal(afterRebase.rows[0].parents.length, 1);
+    assert.equal(await fs.readFile(path.join(cloneB, 'base.txt'), 'utf8'), 'v1\ndirty-unstaged-edit\n');
+    await cli.exec(['checkout', '--', 'base.txt'], { cwd: cloneB });
     await cli.exec(['push'], { cwd: cloneB });
 
-    // 2. Diverge again and run Merge pull -> merge commit (2 parents on HEAD)
+    // 2. Diverge again and run Merge pull with dirty unstaged changes -> autostashes, merges, and restores
     await cli.exec(['pull', '--rebase'], { cwd: cloneA });
     await fs.writeFile(path.join(cloneA, 'remote2.txt'), 'r2\n', 'utf8');
     await cli.exec(['add', '.'], { cwd: cloneA });
@@ -217,6 +220,7 @@ describe('Edge Cases: Empty Repo, Detached HEAD, Binary Diff, Single-Hunk Revert
     await fs.writeFile(path.join(cloneB, 'local2.txt'), 'l2\n', 'utf8');
     await cli.exec(['add', '.'], { cwd: cloneB });
     await cli.exec(['commit', '-m', 'local-2'], { cwd: cloneB });
+    await fs.writeFile(path.join(cloneB, 'base.txt'), 'v1\ndirty-for-merge\n', 'utf8');
 
     await ops.pull(cloneB, false);
     const afterMerge = await loadCommitLog(
@@ -227,6 +231,7 @@ describe('Edge Cases: Empty Repo, Detached HEAD, Binary Diff, Single-Hunk Revert
       { headHash: '', remoteNames: new Set(['origin']), locale: 'zh-CN' }
     );
     assert.equal(afterMerge.rows[0].parents.length, 2);
+    assert.equal(await fs.readFile(path.join(cloneB, 'base.txt'), 'utf8'), 'v1\ndirty-for-merge\n');
   });
 
   it('updates a non-current local branch without switching HEAD or touching dirty working tree', async () => {

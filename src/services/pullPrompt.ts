@@ -8,14 +8,14 @@ export async function promptUpdateStrategy(branchName?: string): Promise<UpdateS
     [
       {
         label: '$(git-merge) 拉取并合并 (Pull / Merge)',
-        description: 'git pull --no-rebase',
-        detail: '将远程传入更改合并到当前分支',
+        description: 'git pull --no-rebase --autostash',
+        detail: '将远程传入更改合并到当前分支，自动临时储藏并恢复本地未提交更改',
         strategy: 'merge',
       },
       {
         label: '$(git-pull-request) 变基拉取 (Rebase)',
-        description: 'git pull --rebase',
-        detail: '将当前分支的本地提交变基到远程传入更改之上',
+        description: 'git pull --rebase --autostash',
+        detail: '将当前分支的本地提交变基到远程传入更改之上，自动临时储藏并恢复本地未提交更改',
         strategy: 'rebase',
       },
     ],

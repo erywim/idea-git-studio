@@ -90,14 +90,30 @@ export class GitOperations {
     rebase = false,
     callbacks: OperationCallbacks = {}
   ): Promise<void> {
-    const args = rebase ? ['pull', '--rebase'] : ['pull', '--no-rebase'];
+    // Match IntelliJ IDEA Smart Update: automatically stash dirty changes before pull/rebase and restore after.
+    const args = rebase
+      ? ['pull', '--rebase', '--autostash']
+      : ['pull', '--no-rebase', '--autostash'];
     try {
       await this.cli.exec(args, { cwd: repoRoot });
     } catch (error) {
-      if (isMergeConflictError(error)) {
-        const unmerged = await this.getUnmergedFiles(repoRoot);
+      const unmerged = await this.getUnmergedFiles(repoRoot);
+      if (unmerged.length > 0 || isMergeConflictError(error)) {
         if (callbacks.onConflictsDetected) {
           await callbacks.onConflictsDetected(unmerged);
+        }
+        throw error;
+      }
+
+      if (isUntrackedOverwriteError(error)) {
+        const files = parseUntrackedOverwriteFiles(error);
+        if (files.length > 0 && callbacks.confirmUntrackedBackup) {
+          const ok = await callbacks.confirmUntrackedBackup(files);
+          if (ok) {
+            await this.backupUntrackedFiles(repoRoot, files);
+            await this.cli.exec(args, { cwd: repoRoot });
+            return;
+          }
         }
         throw error;
       }
@@ -114,9 +130,9 @@ export class GitOperations {
             await this.cli.exec(['stash', 'pop'], { cwd: repoRoot });
             return;
           } catch (retryErr) {
-            if (isMergeConflictError(retryErr) && callbacks.onConflictsDetected) {
-              const unmerged = await this.getUnmergedFiles(repoRoot);
-              await callbacks.onConflictsDetected(unmerged);
+            const retryUnmerged = await this.getUnmergedFiles(repoRoot);
+            if ((retryUnmerged.length > 0 || isMergeConflictError(retryErr)) && callbacks.onConflictsDetected) {
+              await callbacks.onConflictsDetected(retryUnmerged);
             }
             throw retryErr;
           }
@@ -583,7 +599,7 @@ export class GitOperations {
     callbacks: OperationCallbacks = {}
   ): Promise<void> {
     try {
-      await this.cli.exec(['rebase', targetBranch], { cwd: repoRoot });
+      await this.cli.exec(['rebase', '--autostash', targetBranch], { cwd: repoRoot });
     } catch (error) {
       const unmerged = await this.getUnmergedFiles(repoRoot);
       if ((unmerged.length > 0 || isMergeConflictError(error)) && callbacks.onConflictsDetected) {
@@ -765,8 +781,8 @@ export class GitOperations {
       });
       const args =
         parentCheck.exitCode === 0
-          ? ['rebase', '-i', `${baseHash}^`]
-          : ['rebase', '-i', '--root'];
+          ? ['rebase', '-i', '--autostash', `${baseHash}^`]
+          : ['rebase', '-i', '--autostash', '--root'];
 
       const nodeBin = process.execPath;
       await this.cli.exec(args, {

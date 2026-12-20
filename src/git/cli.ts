@@ -232,6 +232,11 @@ export function isLocalChangesOverwriteError(error: unknown): boolean {
     text.includes('Your local changes to the following files would be overwritten') ||
     text.includes('您对下列文件的本地修改将被') ||
     text.includes('Please commit your changes or stash them before you') ||
+    text.includes('Please commit or stash them') ||
+    text.includes('You have unstaged changes') ||
+    text.includes('Your index contains uncommitted changes') ||
+    text.includes('cannot pull with rebase') ||
+    text.includes('cannot rebase:') ||
     text.includes('请在合并前提交或储藏您的修改') ||
     text.includes('would be overwritten by merge')
   );
@@ -244,6 +249,7 @@ export function isMergeConflictError(error: unknown): boolean {
     text.includes('Automatic merge failed') ||
     text.includes('Merge conflict') ||
     text.includes('could not apply') ||
+    text.includes('Applying autostash resulted in conflicts') ||
     text.includes('合并冲突') ||
     text.includes('自动合并失败') ||
     text.includes('fix conflicts')
