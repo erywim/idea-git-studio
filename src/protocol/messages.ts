@@ -380,10 +380,13 @@ export interface UiPreferences {
   compactMiddlePackages: boolean;
   showDiffPreview: boolean;
   showCommitDetails: boolean;
+  showAuthorColumn?: boolean;
+  showDateColumn?: boolean;
   showHashColumn: boolean;
   showBranchesPane: boolean;
   highlightMyCommits: boolean;
   showLongEdges: boolean;
+  graphStyle?: 'angular' | 'curved';
   updateStrategy: 'merge' | 'rebase';
 }
 
@@ -417,7 +420,7 @@ export type GitPanelToExtMessage =
   | { type: 'openPushDialog'; remoteName?: string; remoteBranch?: string }
   | { type: 'loadPushCommitFiles'; hash: string }
   | { type: 'executePush'; localBranch: string; remoteName: string; remoteBranch: string; forceWithLease: boolean; pushTags: boolean }
-  | { type: 'createBranch'; baseRef: string; name: string; checkout: boolean; fromRemote?: boolean }
+  | { type: 'createBranch'; baseRef: string; name: string; checkout: boolean; fromRemote?: boolean; overwrite?: boolean }
   | { type: 'createTag'; hash: string; name: string; message?: string }
   | { type: 'tagAction'; action: 'checkout' | 'newBranchFrom' | 'delete' | 'push'; tag: TagInfo }
   | { type: 'manageRemotes'; action: 'list' | 'add' | 'edit' | 'remove'; name?: string; url?: string }

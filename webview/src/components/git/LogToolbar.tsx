@@ -416,7 +416,7 @@ export const LogToolbar: React.FC<LogToolbarProps> = ({
           <input
             className="ig-input"
             style={{ flex: 1 }}
-            placeholder="输入作者名..."
+            placeholder="搜索或输入作者名..."
             value={userInput}
             onChange={(e) => setUserInput(e.target.value)}
             onKeyDown={(e) => {
@@ -440,19 +440,30 @@ export const LogToolbar: React.FC<LogToolbarProps> = ({
           </button>
         </div>
         <div style={{ maxHeight: 170, overflow: 'auto' }}>
-          {users.map((u) => (
-            <button
-              key={u}
-              type="button"
-              className={`ig-popover-item${filter.users.includes(u) ? ' selected' : ''}`}
-              onClick={() => {
-                onChangeFilter({ ...filter, users: [u] });
-                setOpenMenu(null);
-              }}
-            >
-              {u}
-            </button>
-          ))}
+          {(() => {
+            const q = userInput.trim().toLowerCase();
+            const matched = users.filter((u) => !q || u.toLowerCase().includes(q));
+            if (matched.length === 0) {
+              return (
+                <div style={{ padding: '6px 8px', fontSize: 11, color: 'var(--ig-fg-muted)' }}>
+                  {q ? '无精确匹配，按 Enter 直接筛选' : '暂无作者记录'}
+                </div>
+              );
+            }
+            return matched.map((u) => (
+              <button
+                key={u}
+                type="button"
+                className={`ig-popover-item${filter.users.includes(u) ? ' selected' : ''}`}
+                onClick={() => {
+                  onChangeFilter({ ...filter, users: [u] });
+                  setOpenMenu(null);
+                }}
+              >
+                {u}
+              </button>
+            ));
+          })()}
         </div>
       </Popover>
 
@@ -658,6 +669,39 @@ export const LogToolbar: React.FC<LogToolbarProps> = ({
         >
           <span>{preferences.refBadgePosition === 'right' ? '✓' : ' '}</span>
           <span>分支标签右对齐 (JetBrains 默认)</span>
+        </button>
+        <button
+          type="button"
+          className="ig-popover-item"
+          onClick={() =>
+            onUpdatePreferences({
+              graphStyle: (preferences.graphStyle ?? 'angular') === 'angular' ? 'curved' : 'angular',
+            })
+          }
+        >
+          <span>{(preferences.graphStyle ?? 'angular') === 'angular' ? '✓' : ' '}</span>
+          <span>IDEA 折线风格分支图</span>
+        </button>
+        <div className="ig-ctx-sep" />
+        <button
+          type="button"
+          className="ig-popover-item"
+          onClick={() =>
+            onUpdatePreferences({ showAuthorColumn: preferences.showAuthorColumn === false })
+          }
+        >
+          <span>{preferences.showAuthorColumn !== false ? '✓' : ' '}</span>
+          <span>显示作者列</span>
+        </button>
+        <button
+          type="button"
+          className="ig-popover-item"
+          onClick={() =>
+            onUpdatePreferences({ showDateColumn: preferences.showDateColumn === false })
+          }
+        >
+          <span>{preferences.showDateColumn !== false ? '✓' : ' '}</span>
+          <span>显示日期列</span>
         </button>
         <button
           type="button"

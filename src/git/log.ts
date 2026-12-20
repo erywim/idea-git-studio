@@ -16,11 +16,11 @@ const LOG_FORMAT = [
   '%H',  // full hash
   '%h',  // short hash
   '%P',  // parent hashes
-  '%an', // author name
-  '%ae', // author email
+  '%aN', // author name (respecting .mailmap)
+  '%aE', // author email (respecting .mailmap)
   '%at', // author unix timestamp
-  '%cn', // committer name
-  '%ce', // committer email
+  '%cN', // committer name (respecting .mailmap)
+  '%cE', // committer email (respecting .mailmap)
   '%ct', // committer unix timestamp
   '%D',  // ref names
   '%s',  // subject
@@ -424,7 +424,7 @@ export async function loadFileHistory(
 }
 
 export async function loadDistinctAuthors(cli: GitCli, repoRoot: string): Promise<string[]> {
-  const res = await cli.exec(['log', '--branches', '--remotes', '--tags', 'HEAD', '--max-count=1000', '--format=%an'], {
+  const res = await cli.exec(['log', '--branches', '--remotes', '--tags', 'HEAD', '--max-count=1000', '--format=%aN'], {
     cwd: repoRoot,
     silent: true,
     allowNonZero: true,

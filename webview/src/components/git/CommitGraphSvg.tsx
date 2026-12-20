@@ -17,6 +17,7 @@ export const ROW_HEIGHT = 24;
 
 interface CommitGraphSvgProps {
   graph: GraphRow;
+  styleMode?: 'angular' | 'curved';
 }
 
 /**
@@ -44,7 +45,7 @@ export function computeRowLaneSpan(graph: GraphRow): number {
   return Math.min(Math.max(1, maxCol + 1), 16);
 }
 
-export const CommitGraphSvg: React.FC<CommitGraphSvgProps> = React.memo(({ graph }) => {
+export const CommitGraphSvg: React.FC<CommitGraphSvgProps> = React.memo(({ graph, styleMode = 'angular' }) => {
   const lanes = computeRowLaneSpan(graph);
   const width = lanes * LANE_WIDTH + 6;
   const cx = (col: number) => col * LANE_WIDTH + LANE_WIDTH / 2 + 1;
@@ -73,17 +74,22 @@ export const CommitGraphSvg: React.FC<CommitGraphSvgProps> = React.memo(({ graph
               x2={x2}
               y2={midY}
               stroke={stroke}
-              strokeWidth={1.75}
+              strokeWidth={1.65}
             />
           );
         }
+        const d =
+          styleMode === 'angular'
+            ? `M ${x1} 0 L ${x1} 2.5 L ${x2} ${midY - 2} L ${x2} ${midY}`
+            : `M ${x1} 0 C ${x1} ${midY * 0.72}, ${x2} ${midY * 0.28}, ${x2} ${midY}`;
         return (
           <path
             key={`in-${idx}`}
-            d={`M ${x1} 0 C ${x1} ${midY * 0.72}, ${x2} ${midY * 0.28}, ${x2} ${midY}`}
+            d={d}
             fill="none"
             stroke={stroke}
-            strokeWidth={1.75}
+            strokeWidth={1.65}
+            strokeLinejoin="round"
           />
         );
       })}
@@ -102,17 +108,22 @@ export const CommitGraphSvg: React.FC<CommitGraphSvgProps> = React.memo(({ graph
               x2={x2}
               y2={ROW_HEIGHT}
               stroke={stroke}
-              strokeWidth={1.75}
+              strokeWidth={1.65}
             />
           );
         }
+        const d =
+          styleMode === 'angular'
+            ? `M ${x1} ${midY} L ${x1} ${midY + 2} L ${x2} ${ROW_HEIGHT - 2.5} L ${x2} ${ROW_HEIGHT}`
+            : `M ${x1} ${midY} C ${x1} ${midY + (ROW_HEIGHT - midY) * 0.72}, ${x2} ${midY + (ROW_HEIGHT - midY) * 0.28}, ${x2} ${ROW_HEIGHT}`;
         return (
           <path
             key={`out-${idx}`}
-            d={`M ${x1} ${midY} C ${x1} ${midY + (ROW_HEIGHT - midY) * 0.72}, ${x2} ${midY + (ROW_HEIGHT - midY) * 0.28}, ${x2} ${ROW_HEIGHT}`}
+            d={d}
             fill="none"
             stroke={stroke}
-            strokeWidth={1.75}
+            strokeWidth={1.65}
+            strokeLinejoin="round"
           />
         );
       })}
@@ -120,13 +131,13 @@ export const CommitGraphSvg: React.FC<CommitGraphSvgProps> = React.memo(({ graph
       {/* Commit Node Dot */}
       {graph.isHead ? (
         <g>
-          <circle cx={nodeX} cy={midY} r={4.8} fill="var(--ig-bg)" stroke={nodeColor} strokeWidth={1.8} />
-          <circle cx={nodeX} cy={midY} r={2.1} fill={nodeColor} />
+          <circle cx={nodeX} cy={midY} r={4.6} fill="var(--ig-bg)" stroke={nodeColor} strokeWidth={1.75} />
+          <circle cx={nodeX} cy={midY} r={2.0} fill={nodeColor} />
         </g>
       ) : graph.isMerge ? (
-        <circle cx={nodeX} cy={midY} r={4.0} fill="var(--ig-bg)" stroke={nodeColor} strokeWidth={1.9} />
+        <circle cx={nodeX} cy={midY} r={3.9} fill="var(--ig-bg)" stroke={nodeColor} strokeWidth={1.8} />
       ) : (
-        <circle cx={nodeX} cy={midY} r={3.4} fill={nodeColor} />
+        <circle cx={nodeX} cy={midY} r={3.3} fill={nodeColor} />
       )}
     </svg>
   );

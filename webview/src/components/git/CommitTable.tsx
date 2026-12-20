@@ -241,9 +241,12 @@ export const CommitTable: React.FC<CommitTableProps> = ({
     );
   }
 
+  const showAuthor = preferences.showAuthorColumn !== false;
+  const showDate = preferences.showDateColumn !== false;
   const hashOffset = preferences.showHashColumn ? hashWidth : 0;
+  const dateOffset = showDate ? dateWidth : 0;
   const baseRight = scrollbarWidth + ROW_RIGHT_PADDING;
-  const authorDividerRight = baseRight + hashOffset + dateWidth + authorWidth - 3;
+  const authorDividerRight = baseRight + hashOffset + dateOffset + authorWidth - 3;
   const dateDividerRight = baseRight + hashOffset + dateWidth - 3;
   const hashDividerRight = baseRight + hashWidth - 3;
 
@@ -309,7 +312,7 @@ export const CommitTable: React.FC<CommitTableProps> = ({
             >
               <div className="ig-commit-main-cell">
                 <div className="ig-graph-cell">
-                  <CommitGraphSvg graph={row.graph} />
+                  <CommitGraphSvg graph={row.graph} styleMode={preferences.graphStyle ?? 'angular'} />
                 </div>
                 {preferences.refBadgePosition === 'left' && refsEl}
                 <span
@@ -321,12 +324,16 @@ export const CommitTable: React.FC<CommitTableProps> = ({
                 {preferences.refBadgePosition === 'right' && refsEl}
               </div>
 
-              <div className="ig-commit-author" style={{ width: authorWidth }} title={`${row.authorName} <${row.authorEmail}>`}>
-                {row.authorName}
-              </div>
-              <div className="ig-commit-date" style={{ width: dateWidth }} title={row.dateFull}>
-                {row.dateFormatted}
-              </div>
+              {showAuthor && (
+                <div className="ig-commit-author" style={{ width: authorWidth }} title={`${row.authorName} <${row.authorEmail}>`}>
+                  {row.authorName}
+                </div>
+              )}
+              {showDate && (
+                <div className="ig-commit-date" style={{ width: dateWidth }} title={row.dateFull}>
+                  {row.dateFormatted}
+                </div>
+              )}
               {preferences.showHashColumn && (
                 <div className="ig-commit-hash" style={{ width: hashWidth }} title={row.hash}>
                   {row.shortHash}
@@ -338,18 +345,22 @@ export const CommitTable: React.FC<CommitTableProps> = ({
       />
 
       {/* Invisible full-height IDEA-style column resizers (hover reveals col-resize cursor & hairline) */}
-      <div
-        className={`ig-col-divider${draggingCol === 'author' ? ' dragging' : ''}`}
-        style={{ right: authorDividerRight }}
-        onMouseDown={(e) => startDividerResize(e, 'author')}
-        onDoubleClick={resetWidths}
-      />
-      <div
-        className={`ig-col-divider${draggingCol === 'date' ? ' dragging' : ''}`}
-        style={{ right: dateDividerRight }}
-        onMouseDown={(e) => startDividerResize(e, 'date')}
-        onDoubleClick={resetWidths}
-      />
+      {showAuthor && (
+        <div
+          className={`ig-col-divider${draggingCol === 'author' ? ' dragging' : ''}`}
+          style={{ right: authorDividerRight }}
+          onMouseDown={(e) => startDividerResize(e, 'author')}
+          onDoubleClick={resetWidths}
+        />
+      )}
+      {showDate && (
+        <div
+          className={`ig-col-divider${draggingCol === 'date' ? ' dragging' : ''}`}
+          style={{ right: dateDividerRight }}
+          onMouseDown={(e) => startDividerResize(e, 'date')}
+          onDoubleClick={resetWidths}
+        />
+      )}
       {preferences.showHashColumn && (
         <div
           className={`ig-col-divider${draggingCol === 'hash' ? ' dragging' : ''}`}

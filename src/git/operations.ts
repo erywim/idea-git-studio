@@ -653,20 +653,22 @@ export class GitOperations {
       baseRef: string;
       checkout: boolean;
       fromRemote?: boolean;
+      overwrite?: boolean;
     },
     callbacks: OperationCallbacks = {}
   ): Promise<void> {
     const cleanName = options.name.trim();
     await this.cli.exec(['check-ref-format', '--branch', cleanName], { cwd: repoRoot, silent: true });
 
-    if (await this.hasLocalBranch(repoRoot, cleanName)) {
+    if (!options.overwrite && (await this.hasLocalBranch(repoRoot, cleanName))) {
       throw new Error(`本地分支 "${cleanName}" 已存在`);
     }
 
     if (options.checkout) {
+      const flag = options.overwrite ? '-B' : '-b';
       const args = options.fromRemote
-        ? ['checkout', '--no-track', '-b', cleanName, options.baseRef]
-        : ['checkout', '-b', cleanName, options.baseRef];
+        ? ['checkout', '--no-track', flag, cleanName, options.baseRef]
+        : ['checkout', flag, cleanName, options.baseRef];
       await this.runCheckoutWithSmartRetry(
         repoRoot,
         args,
@@ -675,8 +677,8 @@ export class GitOperations {
       );
     } else {
       const args = options.fromRemote
-        ? ['branch', '--no-track', cleanName, options.baseRef]
-        : ['branch', cleanName, options.baseRef];
+        ? ['branch', '--no-track', ...(options.overwrite ? ['-f'] : []), cleanName, options.baseRef]
+        : ['branch', ...(options.overwrite ? ['-f'] : []), cleanName, options.baseRef];
       await this.cli.exec(args, { cwd: repoRoot });
     }
 

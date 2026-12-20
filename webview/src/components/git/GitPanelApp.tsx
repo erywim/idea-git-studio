@@ -75,10 +75,13 @@ const DEFAULT_PREFS: UiPreferences = {
   compactMiddlePackages: true,
   showDiffPreview: false,
   showCommitDetails: true,
+  showAuthorColumn: true,
+  showDateColumn: true,
   showHashColumn: false,
   showBranchesPane: true,
   highlightMyCommits: false,
   showLongEdges: true,
+  graphStyle: 'angular',
   updateStrategy: 'merge',
 };
 
@@ -1196,8 +1199,9 @@ export const GitPanelApp: React.FC = () => {
         open={Boolean(newBranchModal)}
         baseRef={newBranchModal?.baseRef ?? 'HEAD'}
         fromRemote={newBranchModal?.fromRemote}
+        existingLocalBranches={branches.filter((b) => b.type === 'local').map((b) => b.name)}
         onClose={() => setNewBranchModal(null)}
-        onCreate={(name, checkout) => {
+        onCreate={(name, checkout, overwrite) => {
           if (newBranchModal) {
             post({
               type: 'createBranch',
@@ -1205,6 +1209,7 @@ export const GitPanelApp: React.FC = () => {
               name,
               checkout,
               fromRemote: newBranchModal.fromRemote,
+              overwrite,
             });
           }
         }}

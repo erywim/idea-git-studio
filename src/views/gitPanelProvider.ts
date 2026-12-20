@@ -545,6 +545,7 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
               baseRef: msg.baseRef,
               checkout: msg.checkout,
               fromRemote: msg.fromRemote,
+              overwrite: msg.overwrite,
             },
             this.hooks.buildOpCallbacks(repo.rootPath)
           );

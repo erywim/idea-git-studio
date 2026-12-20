@@ -51,10 +51,13 @@ export class WorkspaceStateService {
       compactMiddlePackages: saved.compactMiddlePackages ?? true,
       showDiffPreview: saved.showDiffPreview ?? cfg.get<boolean>('showDiffPreview', false),
       showCommitDetails: saved.showCommitDetails ?? true,
+      showAuthorColumn: saved.showAuthorColumn ?? true,
+      showDateColumn: saved.showDateColumn ?? true,
       showHashColumn: saved.showHashColumn ?? false,
       showBranchesPane: saved.showBranchesPane ?? true,
       highlightMyCommits: saved.highlightMyCommits ?? false,
       showLongEdges: saved.showLongEdges ?? true,
+      graphStyle: saved.graphStyle ?? 'angular',
       updateStrategy: saved.updateStrategy ?? 'merge',
     };
   }

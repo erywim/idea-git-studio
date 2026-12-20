@@ -45,6 +45,31 @@ function avatarColor(name: string): string {
   return AVATAR_COLORS[hash % AVATAR_COLORS.length];
 }
 
+const URL_SPLIT_RE = /(https?:\/\/[^\s<>()[\]"']+)/g;
+
+function renderTextWithLinks(text: string): React.ReactNode {
+  const parts = text.split(URL_SPLIT_RE);
+  if (parts.length === 1) {
+    return text;
+  }
+  return parts.map((part, idx) => {
+    if (/^https?:\/\//.test(part)) {
+      return (
+        <a
+          key={idx}
+          href={part}
+          target="_blank"
+          rel="noreferrer"
+          style={{ color: 'var(--ig-link)', textDecoration: 'underline' }}
+        >
+          {part}
+        </a>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
+
 export const CommitDetailsPane: React.FC<CommitDetailsPaneProps> = ({
   details,
   selectedFile,
@@ -284,8 +309,8 @@ export const CommitDetailsPane: React.FC<CommitDetailsPaneProps> = ({
     <div className="ig-empty-state">提交详细信息</div>
   ) : (
     <div className="ig-commit-meta">
-      <div className="ig-meta-subject">{details.commit.subject}</div>
-      {details.commit.body && <pre className="ig-meta-body">{details.commit.body}</pre>}
+      <div className="ig-meta-subject">{renderTextWithLinks(details.commit.subject)}</div>
+      {details.commit.body && <pre className="ig-meta-body">{renderTextWithLinks(details.commit.body)}</pre>}
 
       <div className="ig-meta-grid">
         <span>哈希</span>
@@ -311,7 +336,19 @@ export const CommitDetailsPane: React.FC<CommitDetailsPaneProps> = ({
           </span>
           <span>
             {details.commit.authorName}
-            {details.commit.authorEmail ? ` <${details.commit.authorEmail}>` : ''}
+            {details.commit.authorEmail ? (
+              <>
+                {' <'}
+                <a
+                  href={`mailto:${details.commit.authorEmail}`}
+                  style={{ color: 'var(--ig-link)', textDecoration: 'none' }}
+                  title={`发送邮件给 ${details.commit.authorEmail}`}
+                >
+                  {details.commit.authorEmail}
+                </a>
+                {'>'}
+              </>
+            ) : null}
           </span>
         </div>
 

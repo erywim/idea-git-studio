@@ -211,7 +211,7 @@ export async function loadCommitDetails(
 
   const primaryHash = hashes[0];
   const logFmt = [
-    '%H', '%h', '%P', '%an', '%ae', '%at', '%cn', '%ce', '%ct', '%D', '%s', '%b',
+    '%H', '%h', '%P', '%aN', '%aE', '%at', '%cN', '%cE', '%ct', '%D', '%s', '%b',
   ].join('\x1f') + '\x1e';
 
   const commitRes = await cli.exec(['log', '-n', '1', `--format=${logFmt}`, primaryHash], {

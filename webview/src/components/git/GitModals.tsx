@@ -590,16 +590,29 @@ export const NewBranchModal: React.FC<{
   open: boolean;
   baseRef: string;
   fromRemote?: boolean;
+  existingLocalBranches?: string[];
   onClose: () => void;
-  onCreate: (name: string, checkout: boolean) => void;
-}> = ({ open, baseRef, fromRemote, onClose, onCreate }) => {
+  onCreate: (name: string, checkout: boolean, overwrite: boolean) => void;
+}> = ({ open, baseRef, fromRemote, existingLocalBranches = [], onClose, onCreate }) => {
   const [name, setName] = useState('');
   const [checkout, setCheckout] = useState(true);
+  const [overwrite, setOverwrite] = useState(false);
 
   useEffect(() => {
     setName(fromRemote ? baseRef.replace(/^[^/]+\//, '') : '');
     setCheckout(true);
+    setOverwrite(false);
   }, [open, baseRef, fromRemote]);
+
+  const trimmed = name.trim();
+  const hasInvalidChars = Boolean(trimmed) && (/\s|\.\.|\^|~|:|\?|\*|\[|\\/.test(trimmed) || trimmed.startsWith('-') || trimmed.endsWith('/') || trimmed.endsWith('.lock'));
+  const alreadyExists = Boolean(trimmed) && existingLocalBranches.includes(trimmed);
+  const inlineError = hasInvalidChars
+    ? '分支名称包含非法字符或空格。'
+    : alreadyExists && !overwrite
+      ? `本地分支 "${trimmed}" 已存在，请更换名称或勾选「覆盖已有分支」。`
+      : '';
+  const canSubmit = Boolean(trimmed) && !inlineError;
 
   return (
     <Modal
@@ -614,13 +627,16 @@ export const NewBranchModal: React.FC<{
           <button
             type="button"
             className="ig-btn ig-btn-primary"
-            disabled={!name.trim()}
+            disabled={!canSubmit}
             onClick={() => {
-              onCreate(name.trim(), checkout);
+              if (!canSubmit) {
+                return;
+              }
+              onCreate(trimmed, checkout, overwrite);
               onClose();
             }}
           >
-            创建
+            {alreadyExists && overwrite ? '覆盖并创建' : '创建'}
           </button>
         </>
       }
@@ -635,16 +651,23 @@ export const NewBranchModal: React.FC<{
             placeholder="例如: feature/idea-diff"
             onChange={(e) => setName(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && name.trim()) {
-                onCreate(name.trim(), checkout);
+              if (e.key === 'Enter' && canSubmit) {
+                onCreate(trimmed, checkout, overwrite);
                 onClose();
               }
             }}
           />
         </label>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        {inlineError && (
+          <div style={{ fontSize: 11.5, color: 'var(--ig-status-conflict)' }}>{inlineError}</div>
+        )}
+        <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
           <input type="checkbox" checked={checkout} onChange={(e) => setCheckout(e.target.checked)} />
           <span>创建后自动签出 (Checkout branch)</span>
+        </label>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+          <input type="checkbox" checked={overwrite} onChange={(e) => setOverwrite(e.target.checked)} />
+          <span>覆盖已有同名本地分支 (Overwrite existing branch)</span>
         </label>
       </div>
     </Modal>

@@ -746,4 +746,28 @@ describe('Edge Cases: Empty Repo, Detached HEAD, Binary Diff, Single-Hunk Revert
     assert.equal(await fs.readFile(path.join(repo, 'f2.txt'), 'utf8'), 'theirs-2\n');
     await assert.rejects(() => fs.access(path.join(repo, 'del.txt')));
   });
+
+  it('supports overwrite option in createBranch without deleting history silently', async () => {
+    const repo = path.join(tmpDir, 'overwrite-branch-repo');
+    await fs.mkdir(repo, { recursive: true });
+    await cli.exec(['init', '-b', 'main'], { cwd: repo });
+    await cli.exec(['config', 'user.name', 'Test'], { cwd: repo });
+    await cli.exec(['config', 'user.email', 'test@example.com'], { cwd: repo });
+
+    await fs.writeFile(path.join(repo, 'a.txt'), '1\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: repo });
+    await cli.exec(['commit', '-m', 'c1'], { cwd: repo });
+    const c1 = (await cli.exec(['rev-parse', 'HEAD'], { cwd: repo })).stdout.trim();
+
+    await ops.createBranch(repo, { name: 'dev', baseRef: c1, checkout: false });
+    await fs.writeFile(path.join(repo, 'a.txt'), '2\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: repo });
+    await cli.exec(['commit', '-m', 'c2'], { cwd: repo });
+    const c2 = (await cli.exec(['rev-parse', 'HEAD'], { cwd: repo })).stdout.trim();
+
+    await assert.rejects(() => ops.createBranch(repo, { name: 'dev', baseRef: c2, checkout: false }));
+    await ops.createBranch(repo, { name: 'dev', baseRef: c2, checkout: false, overwrite: true });
+    const devHash = (await cli.exec(['rev-parse', 'refs/heads/dev'], { cwd: repo })).stdout.trim();
+    assert.equal(devHash, c2);
+  });
 });
