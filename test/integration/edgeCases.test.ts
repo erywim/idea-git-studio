@@ -8,6 +8,7 @@ import { loadCommitDetails, loadFileDiff } from '../../src/git/details';
 import { loadCommitLog } from '../../src/git/log';
 import { GitOperations } from '../../src/git/operations';
 import { loadRefsSnapshot } from '../../src/git/refs';
+import { loadWorkingTreeStatus } from '../../src/git/status';
 import { DEFAULT_LOG_FILTER } from '../../src/protocol/messages';
 import { buildBranchTree } from '../../webview/src/utils/branchTree';
 
@@ -531,5 +532,42 @@ describe('Edge Cases: Empty Repo, Detached HEAD, Binary Diff, Single-Hunk Revert
     const recoverRes = await ops.restoreStashByHash(repo, resetRes.safetyBackupHash!);
     assert.equal(recoverRes, 'restored');
     assert.equal(await fs.readFile(path.join(repo, 'gateway.go'), 'utf8'), 'my-precious-local-wip\n');
+  });
+
+  it('rolls back staged newly-added files safely (with/without deleting disk copy) and reverts added files from commits', async () => {
+    const repo = path.join(tmpDir, 'rollback-staged-added');
+    await fs.mkdir(repo, { recursive: true });
+    await cli.exec(['init', '-b', 'main'], { cwd: repo });
+    await cli.exec(['config', 'user.name', 'Test'], { cwd: repo });
+    await cli.exec(['config', 'user.email', 'test@example.com'], { cwd: repo });
+    await fs.writeFile(path.join(repo, 'base.txt'), 'v1\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: repo });
+    await cli.exec(['commit', '-m', 'init'], { cwd: repo });
+
+    // 1. Staged newly added file rolled back with deleteAdded: false -> unstaged, file stays on disk
+    await fs.writeFile(path.join(repo, 'brand-new.txt'), 'keep me\n', 'utf8');
+    await ops.stageFiles(repo, ['brand-new.txt']);
+    await ops.rollbackFiles(repo, ['brand-new.txt'], { deleteAdded: false });
+    const st1 = await loadWorkingTreeStatus(cli, repo);
+    assert.equal(st1.stagedFiles.length, 0);
+    assert.equal(st1.untrackedFiles.some((f) => f.path === 'brand-new.txt'), true);
+    assert.equal(await fs.readFile(path.join(repo, 'brand-new.txt'), 'utf8'), 'keep me\n');
+
+    // 2. Staged newly added file rolled back with deleteAdded: true -> unstaged & deleted from disk
+    await ops.stageFiles(repo, ['brand-new.txt']);
+    await ops.rollbackFiles(repo, ['brand-new.txt'], { deleteAdded: true });
+    const st2 = await loadWorkingTreeStatus(cli, repo);
+    assert.equal(st2.stagedFiles.length, 0);
+    assert.equal(st2.untrackedFiles.length, 0);
+    await assert.rejects(() => fs.access(path.join(repo, 'brand-new.txt')));
+
+    // 3. Revert file newly added in a commit -> removes file cleanly without pathspec error
+    await fs.writeFile(path.join(repo, 'added-in-commit.txt'), 'hello\n', 'utf8');
+    await cli.exec(['add', 'added-in-commit.txt'], { cwd: repo });
+    await cli.exec(['commit', '-m', 'add file'], { cwd: repo });
+    const addedCommitHash = (await cli.exec(['rev-parse', 'HEAD'], { cwd: repo })).stdout.trim();
+
+    await ops.revertFileChangesFromCommit(repo, addedCommitHash, 'added-in-commit.txt');
+    await assert.rejects(() => fs.access(path.join(repo, 'added-in-commit.txt')));
   });
 });

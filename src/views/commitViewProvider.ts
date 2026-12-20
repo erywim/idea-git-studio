@@ -308,17 +308,21 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
           if (!repo || msg.paths.length === 0) {
             return;
           }
-          const confirm = await vscode.window.showWarningMessage(
-            `确认撤销 ${msg.paths.length} 个文件的本地更改吗？此操作无法恢复。`,
-            { modal: true },
-            '撤销更改'
-          );
-          if (confirm !== '撤销更改') {
-            return;
+          if (!msg.skipConfirm) {
+            const confirm = await vscode.window.showWarningMessage(
+              `确认撤销 ${msg.paths.length} 个文件的本地更改吗？此操作无法恢复。`,
+              { modal: true },
+              '撤销更改'
+            );
+            if (confirm !== '撤销更改') {
+              return;
+            }
           }
-          await this.ops.rollbackFiles(repo.rootPath, msg.paths);
+          await this.ops.rollbackFiles(repo.rootPath, msg.paths, {
+            deleteAdded: msg.deleteAdded,
+          });
           await this.hooks.onMutated();
-          this.post({ type: 'toast', level: 'info', message: `已撤销 ${msg.paths.length} 个文件的更改。` });
+          this.post({ type: 'toast', level: 'info', message: `已回滚 ${msg.paths.length} 个文件的更改。` });
           break;
         }
         case 'deleteUntracked': {

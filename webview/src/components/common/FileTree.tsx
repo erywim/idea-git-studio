@@ -16,6 +16,7 @@ interface FileTreeProps {
   onClickFile?: (file: ChangedFile, index: number) => void;
   onDoubleClickFile?: (file: ChangedFile, index: number) => void;
   onContextMenuFile?: (e: React.MouseEvent, file: ChangedFile, index: number) => void;
+  onContextMenuFolder?: (e: React.MouseEvent, folderLabel: string, descendantPaths: string[]) => void;
   renderFileActions?: (file: ChangedFile, index: number) => React.ReactNode;
   emptyText?: string;
   expandSignal?: number;
@@ -48,6 +49,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
   onClickFile,
   onDoubleClickFile,
   onContextMenuFile,
+  onContextMenuFolder,
   renderFileActions,
   emptyText = '没有更改的文件',
   expandSignal,
@@ -107,7 +109,8 @@ export const FileTree: React.FC<FileTreeProps> = ({
 
     if (node.kind === 'folder') {
       const isCollapsed = collapsedIds.has(node.id);
-      const descendantPaths = showCheckboxes ? collectFilePaths(node) : [];
+      const descendantPaths =
+        showCheckboxes || onContextMenuFolder ? collectFilePaths(node) : [];
       const checkedCount =
         showCheckboxes && checkedPaths
           ? descendantPaths.filter((p) => checkedPaths.has(p)).length
@@ -121,6 +124,13 @@ export const FileTree: React.FC<FileTreeProps> = ({
             className="ig-tree-row ig-tree-folder-row"
             style={{ paddingLeft: indent }}
             onClick={() => toggleFolder(node.id)}
+            onContextMenu={(e) => {
+              if (!onContextMenuFolder) {
+                return;
+              }
+              e.preventDefault();
+              onContextMenuFolder(e, node.name, descendantPaths);
+            }}
           >
             <span className="ig-tree-chevron">
               {isCollapsed ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}

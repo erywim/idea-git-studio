@@ -990,31 +990,82 @@ export class GitOperations {
     }
   }
 
-  async rollbackFiles(repoRoot: string, paths: string[]): Promise<void> {
+  async rollbackFiles(
+    repoRoot: string,
+    paths: string[],
+    options: { deleteAdded?: boolean } = {}
+  ): Promise<void> {
     if (paths.length === 0) {
       return;
     }
+    const deleteAdded = options.deleteAdded ?? true;
     const status = await loadWorkingTreeStatus(this.cli, repoRoot);
     const untrackedSet = new Set(status.untrackedFiles.map((f) => f.path));
-    const trackedPaths = paths.filter((p) => !untrackedSet.has(p));
-    const untrackedPaths = paths.filter((p) => untrackedSet.has(p));
+    const stagedByPath = new Map(status.stagedFiles.map((f) => [f.path, f]));
 
-    if (trackedPaths.length > 0) {
-      const headCheck = await this.cli.exec(['rev-parse', '--verify', 'HEAD'], {
-        cwd: repoRoot,
-        silent: true,
-        allowNonZero: true,
-      });
-      if (headCheck.exitCode === 0) {
-        await this.cli.exec(['checkout', 'HEAD', '--', ...trackedPaths], { cwd: repoRoot });
-      } else {
-        await this.cli.exec(['rm', '--cached', '-f', '--', ...trackedPaths], { cwd: repoRoot });
+    const headCheck = await this.cli.exec(['rev-parse', '--verify', 'HEAD'], {
+      cwd: repoRoot,
+      silent: true,
+      allowNonZero: true,
+    });
+    const hasHead = headCheck.exitCode === 0;
+
+    const trackedInHeadPaths: string[] = [];
+    const stagedAddedPaths: string[] = [];
+    const renamedRestoreOldPaths: string[] = [];
+    const diskDeletePaths: string[] = [];
+
+    for (const rel of paths) {
+      if (untrackedSet.has(rel)) {
+        if (deleteAdded) {
+          diskDeletePaths.push(rel);
+        }
+        continue;
       }
+
+      const staged = stagedByPath.get(rel);
+      if (!hasHead) {
+        stagedAddedPaths.push(rel);
+        if (deleteAdded) {
+          diskDeletePaths.push(rel);
+        }
+        continue;
+      }
+
+      if (staged?.status === 'A') {
+        // Newly staged file not present in HEAD: git checkout HEAD -- <file> would fail with pathspec error.
+        stagedAddedPaths.push(rel);
+        if (deleteAdded) {
+          diskDeletePaths.push(rel);
+        }
+        continue;
+      }
+
+      if (staged?.status === 'R' && staged.oldPath) {
+        stagedAddedPaths.push(rel);
+        diskDeletePaths.push(rel);
+        renamedRestoreOldPaths.push(staged.oldPath);
+        continue;
+      }
+
+      trackedInHeadPaths.push(rel);
     }
 
-    for (const rel of untrackedPaths) {
+    if (stagedAddedPaths.length > 0) {
+      await this.cli.exec(['rm', '--cached', '-f', '--ignore-unmatch', '--', ...stagedAddedPaths], {
+        cwd: repoRoot,
+      });
+    }
+
+    const checkoutPaths = [...new Set([...trackedInHeadPaths, ...renamedRestoreOldPaths])];
+    if (hasHead && checkoutPaths.length > 0) {
+      await this.cli.exec(['checkout', 'HEAD', '--', ...checkoutPaths], { cwd: repoRoot });
+    }
+
+    const resolvedRoot = path.resolve(repoRoot);
+    for (const rel of diskDeletePaths) {
       const abs = path.resolve(repoRoot, rel);
-      if (abs.startsWith(`${path.resolve(repoRoot)}${path.sep}`)) {
+      if (abs.startsWith(`${resolvedRoot}${path.sep}`)) {
         await fs.rm(abs, { recursive: true, force: true });
       }
     }
@@ -1102,6 +1153,20 @@ export class GitOperations {
       return;
     }
     const parentHash = parentRes.stdout.trim();
+    const existedInParent = await this.cli.exec(['cat-file', '-e', `${parentHash}:${filePath}`], {
+      cwd: repoRoot,
+      silent: true,
+      allowNonZero: true,
+    });
+    if (existedInParent.exitCode !== 0) {
+      // File was newly added in this commit: remove cleanly without failing on pathspec/patch mismatch
+      const abs = path.resolve(repoRoot, filePath);
+      const resolvedRoot = path.resolve(repoRoot);
+      if (abs.startsWith(`${resolvedRoot}${path.sep}`)) {
+        await fs.rm(abs, { force: true });
+      }
+      return;
+    }
     const diffRes = await this.cli.exec(['diff', hash, parentHash, '--', filePath], {
       cwd: repoRoot,
       silent: true,

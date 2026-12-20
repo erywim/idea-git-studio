@@ -460,7 +460,7 @@ export type CommitPanelToExtMessage =
   | { type: 'setViewMode'; mode: 'changelists' | 'staging' }
   | { type: 'stageFiles'; paths: string[] }
   | { type: 'unstageFiles'; paths: string[] }
-  | { type: 'rollbackFiles'; paths: string[] }
+  | { type: 'rollbackFiles'; paths: string[]; deleteAdded?: boolean; skipConfirm?: boolean }
   | { type: 'deleteUntracked'; paths: string[] }
   | { type: 'commit'; message: string; paths: string[]; amend: boolean; signOff: boolean; andPush: boolean; useStaging: boolean }
   | { type: 'openDiff'; file: ChangedFile; files: ChangedFile[]; activeIndex: number; staged: boolean; preserveFocus?: boolean }

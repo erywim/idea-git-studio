@@ -96,6 +96,12 @@ export const CommitPanelApp: React.FC = () => {
 
   const [changelistModalOpen, setChangelistModalOpen] = useState(false);
   const [newClName, setNewClName] = useState('');
+  const [rollbackModal, setRollbackModal] = useState<{
+    title: string;
+    files: ChangedFile[];
+    checked: Set<string>;
+    deleteAdded: boolean;
+  } | null>(null);
 
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [toast, setToast] = useState<{ level: 'info' | 'warning' | 'error'; message: string } | null>(null);
@@ -311,13 +317,85 @@ export const CommitPanelApp: React.FC = () => {
       { type: 'separator' },
       {
         id: 'rollback',
-        label: file.status === '?' ? '删除未跟踪文件...' : '撤销本地更改 (Rollback)...',
+        label: file.status === '?' ? '删除未跟踪文件...' : '回滚更改 (Rollback)...',
         danger: true,
-        onClick: () =>
-          post({
-            type: file.status === '?' ? 'deleteUntracked' : 'rollbackFiles',
-            paths: [file.path],
-          }),
+        onClick: () => openRollbackModal([file.path], file.status === '?' ? '删除未跟踪文件' : undefined),
+      },
+    ];
+    setContextMenu({ x: e.clientX, y: e.clientY, items });
+  };
+
+  const openRollbackModal = (paths: string[], title?: string) => {
+    if (!status || paths.length === 0) {
+      return;
+    }
+    const byPath = new Map<string, ChangedFile>();
+    for (const f of [
+      ...status.conflictedFiles,
+      ...status.stagedFiles,
+      ...status.unstagedFiles,
+      ...status.untrackedFiles,
+    ]) {
+      if (!byPath.has(f.path)) {
+        byPath.set(f.path, f);
+      }
+    }
+    const uniquePaths = [...new Set(paths)];
+    const files: ChangedFile[] = uniquePaths
+      .map((p) => byPath.get(p))
+      .filter((f): f is ChangedFile => Boolean(f));
+    if (files.length === 0) {
+      return;
+    }
+    const allUntracked = files.every((f) => f.status === '?');
+    setRollbackModal({
+      title: title || (isEn ? 'Rollback Changes' : '回滚更改 (Rollback)'),
+      files,
+      checked: new Set(files.map((f) => f.path)),
+      deleteAdded: allUntracked,
+    });
+  };
+
+  const openFolderMenu = (
+    e: React.MouseEvent,
+    folderLabel: string,
+    descendantPaths: string[],
+    staged: boolean
+  ) => {
+    if (descendantPaths.length === 0) {
+      return;
+    }
+    const items: ContextMenuEntry[] = [
+      ...(staged
+        ? [
+            {
+              id: 'unstageFolder',
+              label: `取消暂存目录 (${descendantPaths.length} 个文件)`,
+              onClick: () => post({ type: 'unstageFiles', paths: descendantPaths }),
+            },
+          ]
+        : [
+            {
+              id: 'stageFolder',
+              label: `暂存目录 (${descendantPaths.length} 个文件)`,
+              onClick: () => post({ type: 'stageFiles', paths: descendantPaths }),
+            },
+          ]),
+      {
+        id: 'shelveFolder',
+        label: `搁置目录更改...`,
+        onClick: () => {
+          setCheckedPaths(new Set(descendantPaths));
+          setShelfName(`搁置 ${folderLabel}`);
+          setShelfModalOpen(true);
+        },
+      },
+      { type: 'separator' },
+      {
+        id: 'rollbackFolder',
+        label: `回滚目录 '${folderLabel}' (${descendantPaths.length} 个文件)...`,
+        danger: true,
+        onClick: () => openRollbackModal(descendantPaths, `回滚目录 — ${folderLabel}`),
       },
     ];
     setContextMenu({ x: e.clientX, y: e.clientY, items });
@@ -473,9 +551,17 @@ export const CommitPanelApp: React.FC = () => {
             <button
               type="button"
               className="ig-icon-btn"
-              disabled={checkedPaths.size === 0}
-              title={isEn ? 'Rollback selected changes' : '撤销已勾选更改 (Rollback)'}
-              onClick={() => post({ type: 'rollbackFiles', paths: [...checkedPaths] })}
+              disabled={checkedPaths.size === 0 && !selectedFile}
+              title={isEn ? 'Rollback changes...' : '回滚更改 (Rollback)...'}
+              onClick={() => {
+                const targets =
+                  checkedPaths.size > 0
+                    ? [...checkedPaths]
+                    : selectedFile
+                      ? [selectedFile.file.path]
+                      : [];
+                openRollbackModal(targets);
+              }}
             >
               <IconRevert size={15} />
             </button>
@@ -746,6 +832,9 @@ export const CommitPanelApp: React.FC = () => {
                     onContextMenuFile={(e, f, idx) =>
                       openFileMenu(e, f, status.conflictedFiles, idx, false)
                     }
+                    onContextMenuFolder={(e, folderLabel, paths) =>
+                      openFolderMenu(e, folderLabel, paths, false)
+                    }
                     renderFileActions={(f) => (
                       <>
                         <button
@@ -850,6 +939,9 @@ export const CommitPanelApp: React.FC = () => {
                         })
                       }
                       onContextMenuFile={(e, f, idx) => openFileMenu(e, f, status.stagedFiles, idx, true)}
+                      onContextMenuFolder={(e, folderLabel, paths) =>
+                        openFolderMenu(e, folderLabel, paths, true)
+                      }
                       renderFileActions={(f) => (
                         <button
                           type="button"
@@ -969,6 +1061,9 @@ export const CommitPanelApp: React.FC = () => {
                         onContextMenuFile={(e, f, idx) =>
                           openFileMenu(e, f, status.unstagedFiles, idx, false)
                         }
+                        onContextMenuFolder={(e, folderLabel, paths) =>
+                          openFolderMenu(e, folderLabel, paths, false)
+                        }
                         renderFileActions={(f) => (
                           <button
                             type="button"
@@ -1039,6 +1134,9 @@ export const CommitPanelApp: React.FC = () => {
                         }
                         onContextMenuFile={(e, f, idx) =>
                           openFileMenu(e, f, status.untrackedFiles, idx, false)
+                        }
+                        onContextMenuFolder={(e, folderLabel, paths) =>
+                          openFolderMenu(e, folderLabel, paths, false)
                         }
                         renderFileActions={(f) => (
                           <button
@@ -1171,6 +1269,9 @@ export const CommitPanelApp: React.FC = () => {
                             })
                           }
                           onContextMenuFile={(e, f, idx) => openFileMenu(e, f, filesInCl, idx, false)}
+                          onContextMenuFolder={(e, folderLabel, paths) =>
+                            openFolderMenu(e, folderLabel, paths, false)
+                          }
                           expandSignal={expandSig}
                           collapseSignal={collapseSig}
                         />
@@ -1247,6 +1348,9 @@ export const CommitPanelApp: React.FC = () => {
                           onContextMenuFile={(e, f, idx) =>
                             openFileMenu(e, f, status.untrackedFiles, idx, false)
                           }
+                          onContextMenuFolder={(e, folderLabel, paths) =>
+                            openFolderMenu(e, folderLabel, paths, false)
+                          }
                           expandSignal={expandSig}
                           collapseSignal={collapseSig}
                         />
@@ -1317,6 +1421,9 @@ export const CommitPanelApp: React.FC = () => {
                         })
                       }
                       onContextMenuFile={(e, f, idx) => openFileMenu(e, f, status.stagedFiles, idx, true)}
+                      onContextMenuFolder={(e, folderLabel, paths) =>
+                        openFolderMenu(e, folderLabel, paths, true)
+                      }
                       renderFileActions={(f) => (
                         <button
                           type="button"
@@ -1407,6 +1514,9 @@ export const CommitPanelApp: React.FC = () => {
                         const all = [...status.unstagedFiles, ...status.untrackedFiles];
                         openFileMenu(e, f, all, idx, false);
                       }}
+                      onContextMenuFolder={(e, folderLabel, paths) =>
+                        openFolderMenu(e, folderLabel, paths, false)
+                      }
                       renderFileActions={(f) => (
                         <button
                           type="button"
@@ -1893,6 +2003,107 @@ export const CommitPanelApp: React.FC = () => {
             }
           }}
         />
+      </Modal>
+
+      <Modal
+        open={Boolean(rollbackModal)}
+        title={rollbackModal?.title ?? '回滚更改 (Rollback)'}
+        width={480}
+        onClose={() => setRollbackModal(null)}
+        footer={
+          rollbackModal ? (
+            <>
+              <button
+                type="button"
+                className="ig-btn ig-btn-secondary"
+                onClick={() => setRollbackModal(null)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="ig-btn ig-btn-danger"
+                disabled={rollbackModal.checked.size === 0}
+                onClick={() => {
+                  const targets = [...rollbackModal.checked];
+                  post({
+                    type: 'rollbackFiles',
+                    paths: targets,
+                    deleteAdded: rollbackModal.deleteAdded,
+                    skipConfirm: true,
+                  });
+                  setRollbackModal(null);
+                }}
+              >
+                回滚 ({rollbackModal.checked.size})
+              </button>
+            </>
+          ) : null
+        }
+      >
+        {rollbackModal && (() => {
+          const hasAddedOrUntracked = rollbackModal.files.some(
+            (f) => rollbackModal.checked.has(f.path) && (f.status === 'A' || f.status === '?')
+          );
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ fontSize: 11.5, color: 'var(--ig-fg-muted)' }}>
+                选择要回滚的文件（已跟踪文件的本地修改将被还原到 HEAD）：
+              </div>
+              <div
+                style={{
+                  maxHeight: 240,
+                  overflow: 'auto',
+                  border: '1px solid var(--ig-border)',
+                  borderRadius: 4,
+                  padding: '4px 0',
+                }}
+              >
+                <FileTree
+                  variant="commit"
+                  files={rollbackModal.files}
+                  groupByDirectory={groupByDir}
+                  compactMiddlePackages={compactMiddlePackages}
+                  showCheckboxes
+                  showStatusBadge
+                  checkedPaths={rollbackModal.checked}
+                  onToggleCheck={(paths, checked) => {
+                    setRollbackModal((prev) => {
+                      if (!prev) {
+                        return null;
+                      }
+                      const next = new Set(prev.checked);
+                      for (const p of paths) {
+                        if (checked) {
+                          next.add(p);
+                        } else {
+                          next.delete(p);
+                        }
+                      }
+                      return { ...prev, checked: next };
+                    });
+                  }}
+                  onSelectFile={() => {}}
+                />
+              </div>
+              {hasAddedOrUntracked && (
+                <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer', fontSize: 12 }}>
+                  <input
+                    type="checkbox"
+                    className="ig-checkbox"
+                    checked={rollbackModal.deleteAdded}
+                    onChange={(e) =>
+                      setRollbackModal((prev) =>
+                        prev ? { ...prev, deleteAdded: e.target.checked } : null
+                      )
+                    }
+                  />
+                  <span>同时删除新增 / 未跟踪文件的本地副本</span>
+                </label>
+              )}
+            </div>
+          );
+        })()}
       </Modal>
 
       <ContextMenu menu={contextMenu} onClose={() => setContextMenu(null)} />
