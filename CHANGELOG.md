@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1
+
+- Fix extension Marketplace icon (`media/icon.png`) so it renders full-bleed at 256×256 without top-left offset.
+
 ## 1.0.0
 
 - Complete IntelliJ IDEA 2025.3 Git tool window replica (Branches pane, Vertical toolbar, Commit Graph & Log table, Multi-filter bar, Changed Files tree, Commit Details, Multi-log tabs, Console tab, File History tab, Branch Compare tab).

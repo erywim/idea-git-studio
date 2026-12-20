@@ -2,7 +2,7 @@
   "name": "idea-git-for-vscode",
   "displayName": "IDEA Git for VS Code",
   "description": "IntelliJ IDEA 2025.3 Git tool window, Commit panel, Diff viewer, Three-pane Merge Editor, File History, and Git Blame for VS Code.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "publisher": "erywim",
   "license": "MIT",
   "repository": {
