@@ -170,6 +170,18 @@
         "icon": "$(git-merge)"
       },
       {
+        "command": "ideaGit.openConflicts",
+        "title": "合并冲突列表 (Accept Yours / Theirs / Merge)",
+        "category": "IDEA Git",
+        "icon": "$(git-merge)"
+      },
+      {
+        "command": "ideaGit.openMergeEditorFromSCM",
+        "title": "在 IDEA Git 三栏合并编辑器中打开",
+        "category": "IDEA Git",
+        "icon": "$(git-merge)"
+      },
+      {
         "command": "ideaGit.manageRemotes",
         "title": "管理远程仓库...",
         "category": "IDEA Git",
@@ -204,6 +216,25 @@
       }
     ],
     "menus": {
+      "scm/title": [
+        {
+          "command": "ideaGit.openConflicts",
+          "when": "scmProvider == git",
+          "group": "navigation@10"
+        }
+      ],
+      "scm/resourceState/context": [
+        {
+          "command": "ideaGit.openMergeEditorFromSCM",
+          "when": "scmProvider == git && scmResourceGroup == merge",
+          "group": "inline@10"
+        },
+        {
+          "command": "ideaGit.openMergeEditorFromSCM",
+          "when": "scmProvider == git && scmResourceGroup == merge",
+          "group": "1_merge@1"
+        }
+      ],
       "explorer/context": [
         {
           "submenu": "ideaGit.explorerSubmenu",

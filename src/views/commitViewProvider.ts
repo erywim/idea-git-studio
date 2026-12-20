@@ -35,6 +35,7 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
   private view: vscode.WebviewView | undefined;
   private isReady = false;
   private pendingPrefill: string | undefined;
+  private pendingOpenConflicts = false;
   private lastAutoOpenAt = 0;
 
   constructor(
@@ -121,6 +122,15 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
       this.post({ type: 'prefillCommitMessage', message });
     } else {
       this.pendingPrefill = message;
+    }
+  }
+
+  async openConflictsModal(): Promise<void> {
+    if (this.isReady && this.view) {
+      await this.refreshAll();
+      this.post({ type: 'openConflictsModal' });
+    } else {
+      this.pendingOpenConflicts = true;
     }
   }
 
@@ -259,6 +269,10 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
           if (this.pendingPrefill) {
             this.post({ type: 'prefillCommitMessage', message: this.pendingPrefill });
             this.pendingPrefill = undefined;
+          }
+          if (this.pendingOpenConflicts) {
+            this.post({ type: 'openConflictsModal' });
+            this.pendingOpenConflicts = false;
           }
           break;
         }
@@ -423,6 +437,22 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
             return;
           }
           await this.mergeManager.openMergeForRepo(repo.id, msg.path);
+          break;
+        }
+        case 'resolveConflictSide': {
+          if (!repo || msg.paths.length === 0) {
+            return;
+          }
+          await this.ops.resolveConflictSide(repo.rootPath, msg.paths, msg.side);
+          await this.hooks.onMutated();
+          this.post({
+            type: 'toast',
+            level: 'info',
+            message:
+              msg.side === 'ours'
+                ? `已接受本地更改 (Yours) 并标记 ${msg.paths.length} 个文件为已解决。`
+                : `已接受传入更改 (Theirs) 并标记 ${msg.paths.length} 个文件为已解决。`,
+          });
           break;
         }
         case 'operationControl': {

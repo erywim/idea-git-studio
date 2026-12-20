@@ -96,6 +96,7 @@ export const CommitPanelApp: React.FC = () => {
 
   const [changelistModalOpen, setChangelistModalOpen] = useState(false);
   const [newClName, setNewClName] = useState('');
+  const [conflictsModalOpen, setConflictsModalOpen] = useState(false);
   const [rollbackModal, setRollbackModal] = useState<{
     title: string;
     files: ChangedFile[];
@@ -170,6 +171,10 @@ export const CommitPanelApp: React.FC = () => {
           break;
         case 'prefillCommitMessage':
           setCommitMessage(msg.message);
+          break;
+        case 'openConflictsModal':
+          setActiveTab('commit');
+          setConflictsModalOpen(true);
           break;
         case 'toast':
           showToast(msg.level, msg.message);
@@ -266,6 +271,26 @@ export const CommitPanelApp: React.FC = () => {
 
   const openFileMenu = (e: React.MouseEvent, file: ChangedFile, list: ChangedFile[], idx: number, staged: boolean) => {
     const items: ContextMenuEntry[] = [
+      ...(file.status === 'U'
+        ? [
+            {
+              id: 'mergeThreePane',
+              label: '三栏合并编辑器 (Merge)...',
+              onClick: () => post({ type: 'openMergeEditor', path: file.path }),
+            },
+            {
+              id: 'acceptYours',
+              label: '接受本地更改 (Accept Yours)',
+              onClick: () => post({ type: 'resolveConflictSide', paths: [file.path], side: 'ours' }),
+            },
+            {
+              id: 'acceptTheirs',
+              label: '接受传入更改 (Accept Theirs)',
+              onClick: () => post({ type: 'resolveConflictSide', paths: [file.path], side: 'theirs' }),
+            },
+            { type: 'separator' as const },
+          ]
+        : []),
       {
         id: 'diff',
         label: '显示差异 (IDEA Diff)',
@@ -818,7 +843,7 @@ export const CommitPanelApp: React.FC = () => {
                     className="ig-section-link"
                     onClick={(e) => {
                       e.stopPropagation();
-                      post({ type: 'operationControl', action: 'resolveConflicts' });
+                      setConflictsModalOpen(true);
                     }}
                   >
                     {isEn ? 'RESOLVE' : '解决冲突'}
@@ -2132,6 +2157,116 @@ export const CommitPanelApp: React.FC = () => {
             </div>
           );
         })()}
+      </Modal>
+
+      <Modal
+        open={conflictsModalOpen}
+        title={isEn ? `Conflicts (${status.conflictedFiles.length})` : `合并冲突列表 (${status.conflictedFiles.length})`}
+        width={580}
+        onClose={() => setConflictsModalOpen(false)}
+        footer={
+          <>
+            <button
+              type="button"
+              className="ig-btn ig-btn-secondary"
+              disabled={status.conflictedFiles.length === 0}
+              onClick={() =>
+                post({
+                  type: 'resolveConflictSide',
+                  paths: status.conflictedFiles.map((f) => f.path),
+                  side: 'ours',
+                })
+              }
+            >
+              全部接受本地 (Yours)
+            </button>
+            <button
+              type="button"
+              className="ig-btn ig-btn-secondary"
+              disabled={status.conflictedFiles.length === 0}
+              onClick={() =>
+                post({
+                  type: 'resolveConflictSide',
+                  paths: status.conflictedFiles.map((f) => f.path),
+                  side: 'theirs',
+                })
+              }
+            >
+              全部接受传入 (Theirs)
+            </button>
+            <div style={{ flex: 1 }} />
+            <button
+              type="button"
+              className="ig-btn ig-btn-primary"
+              onClick={() => setConflictsModalOpen(false)}
+            >
+              关闭
+            </button>
+          </>
+        }
+      >
+        {status.conflictedFiles.length === 0 ? (
+          <div style={{ padding: 16, textAlign: 'center', color: 'var(--ig-status-added)', fontSize: 12 }}>
+            所有冲突均已解决！
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 320, overflow: 'auto' }}>
+            {status.conflictedFiles.map((cf) => (
+              <div
+                key={cf.path}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '6px 8px',
+                  borderRadius: 4,
+                  border: '1px solid var(--ig-border)',
+                  background: 'var(--ig-surface)',
+                }}
+              >
+                <span
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                    fontSize: 12,
+                    color: 'var(--ig-status-conflict)',
+                  }}
+                  title={cf.path}
+                >
+                  {cf.path}
+                </span>
+                <button
+                  type="button"
+                  className="ig-mini-btn"
+                  onClick={() => post({ type: 'resolveConflictSide', paths: [cf.path], side: 'ours' })}
+                >
+                  接受本地
+                </button>
+                <button
+                  type="button"
+                  className="ig-mini-btn"
+                  onClick={() => post({ type: 'resolveConflictSide', paths: [cf.path], side: 'theirs' })}
+                >
+                  接受传入
+                </button>
+                <button
+                  type="button"
+                  className="ig-btn ig-btn-primary"
+                  style={{ height: 22, padding: '0 8px', fontSize: 11 }}
+                  onClick={() => {
+                    post({ type: 'openMergeEditor', path: cf.path });
+                    setConflictsModalOpen(false);
+                  }}
+                >
+                  三栏合并
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </Modal>
 
       <ContextMenu menu={contextMenu} onClose={() => setContextMenu(null)} />

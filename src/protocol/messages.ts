@@ -472,6 +472,7 @@ export type CommitPanelToExtMessage =
   | { type: 'loadEmbeddedDiff'; file: ChangedFile; staged: boolean; whitespaceMode: DiffWhitespaceMode }
   | { type: 'openFile'; path: string }
   | { type: 'openMergeEditor'; path: string }
+  | { type: 'resolveConflictSide'; paths: string[]; side: 'ours' | 'theirs' }
   | { type: 'operationControl'; action: 'continue' | 'abort' | 'resolveConflicts' }
   /* Changelists */
   | { type: 'createChangelist'; name: string; comment?: string }
@@ -500,6 +501,7 @@ export type ExtToCommitPanelMessage =
   | { type: 'stashFilesLoaded'; index: number; files: ChangedFile[] }
   | { type: 'embeddedDiffLoaded'; diff: DiffFilePayload | null }
   | { type: 'prefillCommitMessage'; message: string }
+  | { type: 'openConflictsModal' }
   | { type: 'toast'; level: 'info' | 'warning' | 'error'; message: string };
 
 /* ================= Messages: Standalone Diff Viewer ================= */

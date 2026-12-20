@@ -706,4 +706,44 @@ describe('Edge Cases: Empty Repo, Detached HEAD, Binary Diff, Single-Hunk Revert
     await ops.unshelveChanges(repo, importedId, true);
     assert.equal(await fs.readFile(path.join(repo, 'app.ts'), 'utf8'), 'export const n = 42;\n');
   });
+
+  it('resolves merge conflicts with Accept Yours / Accept Theirs including modify/delete conflicts', async () => {
+    const repo = path.join(tmpDir, 'resolve-conflict-sides');
+    await fs.mkdir(repo, { recursive: true });
+    await cli.exec(['init', '-b', 'main'], { cwd: repo });
+    await cli.exec(['config', 'user.name', 'Test'], { cwd: repo });
+    await cli.exec(['config', 'user.email', 'test@example.com'], { cwd: repo });
+
+    await fs.writeFile(path.join(repo, 'f1.txt'), 'base\n', 'utf8');
+    await fs.writeFile(path.join(repo, 'f2.txt'), 'base\n', 'utf8');
+    await fs.writeFile(path.join(repo, 'del.txt'), 'base\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: repo });
+    await cli.exec(['commit', '-m', 'base'], { cwd: repo });
+
+    await cli.exec(['checkout', '-b', 'incoming'], { cwd: repo });
+    await fs.writeFile(path.join(repo, 'f1.txt'), 'theirs-1\n', 'utf8');
+    await fs.writeFile(path.join(repo, 'f2.txt'), 'theirs-2\n', 'utf8');
+    await fs.rm(path.join(repo, 'del.txt'));
+    await cli.exec(['add', '-A'], { cwd: repo });
+    await cli.exec(['commit', '-m', 'incoming'], { cwd: repo });
+
+    await cli.exec(['checkout', 'main'], { cwd: repo });
+    await fs.writeFile(path.join(repo, 'f1.txt'), 'ours-1\n', 'utf8');
+    await fs.writeFile(path.join(repo, 'f2.txt'), 'ours-2\n', 'utf8');
+    await fs.writeFile(path.join(repo, 'del.txt'), 'ours-modified\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: repo });
+    await cli.exec(['commit', '-m', 'ours'], { cwd: repo });
+
+    const mergeRes = await cli.exec(['merge', 'incoming'], { cwd: repo, allowNonZero: true });
+    assert.notEqual(mergeRes.exitCode, 0);
+
+    await ops.resolveConflictSide(repo, ['f1.txt'], 'ours');
+    await ops.resolveConflictSide(repo, ['f2.txt'], 'theirs');
+    await ops.resolveConflictSide(repo, ['del.txt'], 'theirs');
+
+    assert.deepEqual(await ops.getUnmergedFiles(repo), []);
+    assert.equal(await fs.readFile(path.join(repo, 'f1.txt'), 'utf8'), 'ours-1\n');
+    assert.equal(await fs.readFile(path.join(repo, 'f2.txt'), 'utf8'), 'theirs-2\n');
+    await assert.rejects(() => fs.access(path.join(repo, 'del.txt')));
+  });
 });

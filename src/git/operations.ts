@@ -134,6 +134,31 @@ export class GitOperations {
     return parseUnmergedLsFilesOutput(res.stdout);
   }
 
+  async resolveConflictSide(
+    repoRoot: string,
+    paths: string[],
+    side: 'ours' | 'theirs'
+  ): Promise<void> {
+    if (paths.length === 0) {
+      return;
+    }
+    const stage = side === 'ours' ? '2' : '3';
+    for (const filePath of paths) {
+      const stageExists = await this.cli.exec(['cat-file', '-e', `:${stage}:${filePath}`], {
+        cwd: repoRoot,
+        silent: true,
+        allowNonZero: true,
+      });
+      if (stageExists.exitCode === 0) {
+        await this.cli.exec(['checkout', `--${side}`, '--', filePath], { cwd: repoRoot });
+        await this.cli.exec(['add', '--', filePath], { cwd: repoRoot });
+      } else {
+        // Modify/delete conflict where the chosen side deleted the file
+        await this.cli.exec(['rm', '-f', '--ignore-unmatch', '--', filePath], { cwd: repoRoot });
+      }
+    }
+  }
+
   async fetchAll(repoRoot: string): Promise<void> {
     await this.cli.exec(['fetch', '--all', '--prune'], { cwd: repoRoot });
   }

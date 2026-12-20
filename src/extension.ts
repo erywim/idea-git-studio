@@ -427,6 +427,33 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         await mergeManager.openMergeForRepo();
       }
     }),
+    vscode.commands.registerCommand(
+      'ideaGit.openMergeEditorFromSCM',
+      async (resource?: vscode.SourceControlResourceState | vscode.Uri) => {
+        const uri =
+          resource instanceof vscode.Uri ? resource : resource?.resourceUri;
+        const target = resolveTargetFile(uri);
+        if (target) {
+          await mergeManager.openMergeForRepo(target.repoId, target.relPath);
+        } else {
+          await mergeManager.openMergeForRepo();
+        }
+      }
+    ),
+    vscode.commands.registerCommand('ideaGit.openConflicts', async () => {
+      const repo = repoManager.getActiveRepo();
+      if (!repo) {
+        vscode.window.showWarningMessage('当前工作区没有检测到 Git 仓库。');
+        return;
+      }
+      const conflicted = await ops.getUnmergedFiles(repo.rootPath);
+      if (conflicted.length === 0) {
+        vscode.window.showInformationMessage('当前仓库没有待解决的合并冲突。');
+        return;
+      }
+      await vscode.commands.executeCommand('ideaGit.commitView.focus');
+      await commitViewProvider.openConflictsModal();
+    }),
     vscode.commands.registerCommand('ideaGit.manageRemotes', async () => {
       const repo = repoManager.getActiveRepo();
       if (!repo) {
