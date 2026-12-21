@@ -8,7 +8,6 @@ import {
   formatBlameGutterDate,
   truncateByDisplayWidth,
 } from '../git/codeAuthor';
-import { formatFullDateTime } from '../git/dateFormat';
 import { RepoManager } from '../git/repoManager';
 import { WorkspaceStateService } from './workspaceState';
 
@@ -430,11 +429,9 @@ export class BlameController implements vscode.Disposable {
       }
       const range = new vscode.Range(zeroLine, 0, zeroLine, 0);
       const text = formatGutterLabel(info, locale);
-      const hover = buildBlameHover(info, data.repoId, info.filename || data.relPath, locale);
 
       bucketed[info.ageBucket].push({
         range,
-        hoverMessage: hover,
         renderOptions: {
           before: {
             contentText: text,
@@ -506,7 +503,6 @@ export class BlameController implements vscode.Disposable {
       return;
     }
 
-    const locale = this.stateService.getLocale();
     const lineEndCol = editor.document.lineAt(activeLineZero).range.end.character;
     const eolRange = new vscode.Range(activeLineZero, lineEndCol, activeLineZero, lineEndCol);
     const targetFilePath = info.filename || data.relPath;
@@ -517,7 +513,6 @@ export class BlameController implements vscode.Disposable {
     editor.setDecorations(this.inlineDecorationType, [
       {
         range: eolRange,
-        hoverMessage: buildBlameHover(info, data.repoId, targetFilePath, locale),
         renderOptions: {
           after: {
             contentText: inlineText,
@@ -570,48 +565,4 @@ function formatGutterLabel(info: BlameLineInfo, locale: 'zh-CN' | 'en'): string 
 
 function truncate(s: string, max: number): string {
   return s.length > max ? `${s.slice(0, max - 1)}…` : s;
-}
-
-function buildBlameHover(
-  info: BlameLineInfo,
-  repoId: string,
-  relPath: string,
-  locale: 'zh-CN' | 'en'
-): vscode.MarkdownString {
-  const md = new vscode.MarkdownString(undefined, true);
-  md.isTrusted = true;
-
-  if (info.isUncommitted) {
-    md.appendMarkdown(
-      locale === 'en' ? '**Uncommitted local change**' : '**未提交的本地更改**'
-    );
-    return md;
-  }
-
-  const fullDate = formatFullDateTime(info.authorTime);
-  const showLogArgs = encodeURIComponent(
-    JSON.stringify([{ repoId, hash: info.hash, filePath: relPath, preserveFocus: true }])
-  );
-  const showDiffArgs = encodeURIComponent(
-    JSON.stringify([{ repoId, hash: info.hash, path: relPath }])
-  );
-  const copyHashArgs = encodeURIComponent(JSON.stringify([info.hash]));
-
-  md.appendMarkdown(`**${escapeMd(info.summary)}**\n\n`);
-  md.appendMarkdown(`- **哈希**: \`${info.shortHash}\` (\`${info.hash}\`)\n`);
-  md.appendMarkdown(`- **文件**: \`${escapeMd(relPath)}\`\n`);
-  md.appendMarkdown(
-    `- **作者**: ${escapeMd(info.author)} ${info.authorMail ? `<${escapeMd(info.authorMail)}>` : ''}\n`
-  );
-  md.appendMarkdown(`- **时间**: ${fullDate}\n\n`);
-  md.appendMarkdown(
-    `[$(git-commit) 定位到 Git 日志与文件](command:ideaGit.showCommitInLog?${showLogArgs}) &nbsp;|&nbsp; ` +
-      `[$(diff) 查看提交差异](command:ideaGit.openDiffForCommitFile?${showDiffArgs}) &nbsp;|&nbsp; ` +
-      `[$(copy) 复制哈希](command:ideaGit.copyCommitHash?${copyHashArgs})`
-  );
-  return md;
-}
-
-function escapeMd(text: string): string {
-  return text.replace(/[\\`*_{}[\]()#+\-.!]/g, '\\$&');
 }
