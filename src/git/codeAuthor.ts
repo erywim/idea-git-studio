@@ -178,6 +178,27 @@ export function formatBlameDateTime(timestampSec: number): string {
   return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+function charDisplayWidth(ch: string): number {
+  const cp = ch.codePointAt(0) ?? 0;
+  return (cp >= 0x1100 && cp <= 0x115f) ||
+    (cp >= 0x2e80 && cp <= 0xa4cf && cp !== 0x303f) ||
+    (cp >= 0xac00 && cp <= 0xd7a3) ||
+    (cp >= 0xf900 && cp <= 0xfaff) ||
+    (cp >= 0xfe10 && cp <= 0xfe6f) ||
+    (cp >= 0xff00 && cp <= 0xff60) ||
+    (cp >= 0xffe0 && cp <= 0xffe6)
+    ? 2
+    : 1;
+}
+
+export function getDisplayWidth(text: string): number {
+  let width = 0;
+  for (const ch of text) {
+    width += charDisplayWidth(ch);
+  }
+  return width;
+}
+
 /**
  * Truncates text by terminal/UI display column width (CJK / fullwidth chars = 2, ASCII = 1)
  * so Chinese and English author names align neatly inside the IDEA blame gutter.
@@ -186,17 +207,7 @@ export function truncateByDisplayWidth(text: string, maxCols: number): string {
   let width = 0;
   let out = '';
   for (const ch of text) {
-    const cp = ch.codePointAt(0) ?? 0;
-    const w =
-      (cp >= 0x1100 && cp <= 0x115f) ||
-      (cp >= 0x2e80 && cp <= 0xa4cf && cp !== 0x303f) ||
-      (cp >= 0xac00 && cp <= 0xd7a3) ||
-      (cp >= 0xf900 && cp <= 0xfaff) ||
-      (cp >= 0xfe10 && cp <= 0xfe6f) ||
-      (cp >= 0xff00 && cp <= 0xff60) ||
-      (cp >= 0xffe0 && cp <= 0xffe6)
-        ? 2
-        : 1;
+    const w = charDisplayWidth(ch);
     if (width + w > maxCols) {
       return `${out}…`;
     }
@@ -204,6 +215,24 @@ export function truncateByDisplayWidth(text: string, maxCols: number): string {
     width += w;
   }
   return out;
+}
+
+/**
+ * Computes a snug, IDEA-matched blame gutter column width (in px for 12px UI font)
+ * based on the longest formatted author name in the file, eliminating trailing dead space.
+ */
+export function computeBlameGutterWidthPx(authors: readonly string[], maxAuthorCols = 10): number {
+  let longest = 4;
+  for (const raw of authors) {
+    const trimmed = truncateByDisplayWidth(raw.trim(), maxAuthorCols);
+    const w = getDisplayWidth(trimmed);
+    if (w > longest) {
+      longest = w;
+    }
+  }
+  // 64px (`YYYY/MM/DD`) + 5px gap + author width (~6.4px/col at 12px UI font) + 12px horizontal padding
+  const rawPx = Math.ceil(64 + 5 + longest * 6.4 + 12);
+  return Math.min(144, Math.max(106, rawPx));
 }
 
 /**

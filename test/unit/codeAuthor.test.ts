@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { BlameLineInfo } from '../../src/git/blame';
 import {
+  computeBlameGutterWidthPx,
   computeSymbolAuthorAttribution,
   extractFallbackSymbols,
   formatBlameDateTime,
   formatBlameGutterDate,
+  getDisplayWidth,
   truncateByDisplayWidth,
 } from '../../src/git/codeAuthor';
 
@@ -130,5 +132,9 @@ describe('codeAuthor attribution & fallback symbol extractor', () => {
     assert.equal(truncateByDisplayWidth('李国鑫', 10), '李国鑫');
     assert.equal(truncateByDisplayWidth('veryLongAuthorName', 10), 'veryLongAu…');
     assert.equal(truncateByDisplayWidth('一个非常长的中文名字', 10), '一个非常长…');
+    assert.equal(getDisplayWidth('yuhang'), 6);
+    assert.equal(getDisplayWidth('李国鑫'), 6);
+    assert.equal(computeBlameGutterWidthPx(['yuhang', '李国鑫']), 120);
+    assert.equal(computeBlameGutterWidthPx(['veryLongAuthorName']), 144);
   });
 });

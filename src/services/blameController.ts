@@ -3,6 +3,7 @@ import * as vscode from 'vscode';
 import { runGitBlame, type BlameLineInfo } from '../git/blame';
 import { GitCli } from '../git/cli';
 import {
+  computeBlameGutterWidthPx,
   formatBlameDateTime,
   formatBlameGutterDate,
   truncateByDisplayWidth,
@@ -35,7 +36,7 @@ const LIGHT_HEAT_COLORS = [
 ];
 
 const GUTTER_BASE_CSS =
-  'none; display: inline-flex; align-items: center; height: 100%; font-size: 12px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif; font-variant-numeric: tabular-nums; padding: 0 10px 0 6px; box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; border-right: 1px solid rgba(128, 128, 128, 0.22);';
+  'none; display: inline-flex; align-items: center; height: 100%; font-size: 12px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif; font-variant-numeric: tabular-nums; padding: 0 7px 0 5px; box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; border-right: 1px solid rgba(128, 128, 128, 0.22);';
 
 const INLINE_EOL_CSS =
   'none; font-size: 12.5px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;';
@@ -57,6 +58,7 @@ interface CacheEntry {
 export class BlameController implements vscode.Disposable {
   private readonly activeDocs = new Set<string>();
   private readonly gutterDecorationTypes: vscode.TextEditorDecorationType[] = [];
+  private readonly hoverRowDecorationType: vscode.TextEditorDecorationType;
   private readonly inlineDecorationType: vscode.TextEditorDecorationType;
   private readonly statusBarItem: vscode.StatusBarItem;
   private readonly cache = new Map<string, CacheEntry>();
@@ -66,6 +68,7 @@ export class BlameController implements vscode.Disposable {
   private readonly disposables: vscode.Disposable[] = [];
   private cacheGeneration = 0;
   private inlineUpdateTimer: ReturnType<typeof setTimeout> | undefined;
+  private hoverClearTimer: ReturnType<typeof setTimeout> | undefined;
   private lastGutterClickKey = '';
   private lastGutterClickAt = 0;
 
@@ -79,8 +82,7 @@ export class BlameController implements vscode.Disposable {
         vscode.window.createTextEditorDecorationType({
           isWholeLine: false,
           before: {
-            margin: '0 14px 0 0',
-            width: '154px',
+            margin: '0 8px 0 0',
             textDecoration: GUTTER_BASE_CSS,
           },
           dark: {
@@ -98,6 +100,17 @@ export class BlameController implements vscode.Disposable {
         })
       );
     }
+
+    // IntelliJ IDEA-style soft green full-row highlight when hovering or locking a blame line
+    this.hoverRowDecorationType = vscode.window.createTextEditorDecorationType({
+      isWholeLine: true,
+      dark: {
+        backgroundColor: 'rgba(98, 151, 85, 0.22)',
+      },
+      light: {
+        backgroundColor: 'rgba(84, 158, 72, 0.14)',
+      },
+    });
 
     this.inlineDecorationType = vscode.window.createTextEditorDecorationType({
       isWholeLine: false,
@@ -124,6 +137,24 @@ export class BlameController implements vscode.Disposable {
     this.disposables.push(
       this.statusBarItem,
       this.onDidBlameStateChangeEmitter,
+      vscode.languages.registerHoverProvider(
+        { scheme: 'file' },
+        {
+          provideHover: (document, position) => {
+            const key = document.uri.toString();
+            if (!this.activeDocs.has(key)) {
+              return undefined;
+            }
+            const editor = vscode.window.visibleTextEditors.find(
+              (ed) => ed.document.uri.toString() === key
+            );
+            if (editor) {
+              this.highlightHoveredRow(editor, position.line);
+            }
+            return undefined;
+          },
+        }
+      ),
       vscode.window.onDidChangeActiveTextEditor((editor) => {
         if (!editor || editor.document.uri.scheme !== 'file') {
           this.statusBarItem.hide();
@@ -314,12 +345,36 @@ export class BlameController implements vscode.Disposable {
     for (const dec of this.gutterDecorationTypes) {
       editor.setDecorations(dec, []);
     }
+    editor.setDecorations(this.hoverRowDecorationType, []);
+  }
+
+  private highlightHoveredRow(editor: vscode.TextEditor, zeroLine: number, sticky = false): void {
+    if (zeroLine < 0 || zeroLine >= editor.document.lineCount) {
+      return;
+    }
+    const lineRange = editor.document.lineAt(zeroLine).range;
+    editor.setDecorations(this.hoverRowDecorationType, [{ range: lineRange }]);
+
+    if (this.hoverClearTimer) {
+      clearTimeout(this.hoverClearTimer);
+      this.hoverClearTimer = undefined;
+    }
+    if (!sticky) {
+      // Gently clear transient hover highlight after mouse leaves the editor
+      this.hoverClearTimer = setTimeout(() => {
+        this.hoverClearTimer = undefined;
+        if (this.activeDocs.has(editor.document.uri.toString())) {
+          editor.setDecorations(this.hoverRowDecorationType, []);
+        }
+      }, 3500);
+    }
   }
 
   private async handleBlameGutterClick(
     editor: vscode.TextEditor,
     zeroLine: number
   ): Promise<void> {
+    this.highlightHoveredRow(editor, zeroLine, true);
     const data = await this.getBlameForDocument(editor.document);
     if (!data) {
       return;
@@ -363,6 +418,10 @@ export class BlameController implements vscode.Disposable {
 
     const locale = this.stateService.getLocale();
     const bucketed: vscode.DecorationOptions[][] = Array.from({ length: 8 }, () => []);
+    const gutterWidthPx = computeBlameGutterWidthPx(
+      data.lines.map((l) => (l.isUncommitted ? (locale === 'en' ? 'Local' : '本地修改') : l.author)),
+      10
+    );
 
     for (const info of data.lines) {
       const zeroLine = info.lineNumber - 1;
@@ -379,6 +438,7 @@ export class BlameController implements vscode.Disposable {
         renderOptions: {
           before: {
             contentText: text,
+            width: `${gutterWidthPx}px`,
             fontStyle: info.isUncommitted ? 'italic' : 'normal',
           },
         },
@@ -484,9 +544,13 @@ export class BlameController implements vscode.Disposable {
     if (this.inlineUpdateTimer) {
       clearTimeout(this.inlineUpdateTimer);
     }
+    if (this.hoverClearTimer) {
+      clearTimeout(this.hoverClearTimer);
+    }
     for (const d of this.gutterDecorationTypes) {
       d.dispose();
     }
+    this.hoverRowDecorationType.dispose();
     this.inlineDecorationType.dispose();
     for (const d of this.disposables) {
       d.dispose();
@@ -501,7 +565,7 @@ function formatGutterLabel(info: BlameLineInfo, locale: 'zh-CN' | 'en'): string 
       : '本地修改'
     : formatBlameGutterDate(info.authorTime);
   const authorShort = truncateByDisplayWidth(info.author, 10);
-  return `${dateStr}  ${authorShort}`;
+  return `${dateStr} ${authorShort}`;
 }
 
 function truncate(s: string, max: number): string {
