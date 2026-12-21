@@ -2,33 +2,43 @@ import path from 'node:path';
 import * as vscode from 'vscode';
 import { runGitBlame, type BlameLineInfo } from '../git/blame';
 import { GitCli } from '../git/cli';
-import { formatBlameDateTime, formatBlameGutterDate } from '../git/codeAuthor';
+import {
+  formatBlameDateTime,
+  formatBlameGutterDate,
+  truncateByDisplayWidth,
+} from '../git/codeAuthor';
 import { formatFullDateTime } from '../git/dateFormat';
 import { RepoManager } from '../git/repoManager';
 import { WorkspaceStateService } from './workspaceState';
 
-// 8-step IDEA-inspired commit age heat map (0 = oldest, 7 = newest)
+// Subtle IntelliJ IDEA 2025 New UI age heat map (clean flat tint, zero harsh borders)
 const DARK_HEAT_COLORS = [
-  'rgba(78, 92, 114, 0.22)',
-  'rgba(74, 108, 138, 0.25)',
-  'rgba(66, 126, 146, 0.28)',
-  'rgba(72, 144, 132, 0.30)',
-  'rgba(96, 152, 104, 0.32)',
-  'rgba(148, 152, 78, 0.34)',
-  'rgba(194, 134, 62, 0.36)',
-  'rgba(218, 106, 68, 0.38)',
+  'rgba(78, 92, 114, 0.11)',
+  'rgba(74, 108, 138, 0.13)',
+  'rgba(66, 126, 146, 0.15)',
+  'rgba(72, 144, 132, 0.16)',
+  'rgba(96, 152, 104, 0.17)',
+  'rgba(148, 152, 78, 0.18)',
+  'rgba(194, 134, 62, 0.20)',
+  'rgba(218, 106, 68, 0.22)',
 ];
 
 const LIGHT_HEAT_COLORS = [
-  'rgba(140, 156, 178, 0.14)',
-  'rgba(116, 152, 184, 0.16)',
-  'rgba(92, 158, 174, 0.18)',
-  'rgba(86, 166, 146, 0.20)',
-  'rgba(110, 172, 116, 0.22)',
-  'rgba(176, 172, 86, 0.24)',
-  'rgba(218, 150, 74, 0.26)',
-  'rgba(232, 118, 82, 0.28)',
+  'rgba(140, 156, 178, 0.08)',
+  'rgba(116, 152, 184, 0.10)',
+  'rgba(92, 158, 174, 0.11)',
+  'rgba(86, 166, 146, 0.12)',
+  'rgba(110, 172, 116, 0.14)',
+  'rgba(176, 172, 86, 0.15)',
+  'rgba(218, 150, 74, 0.17)',
+  'rgba(232, 118, 82, 0.19)',
 ];
+
+const GUTTER_BASE_CSS =
+  'none; display: inline-flex; align-items: center; height: 100%; font-size: 12px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif; font-variant-numeric: tabular-nums; padding: 0 10px 0 6px; box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; border-right: 1px solid rgba(128, 128, 128, 0.22);';
+
+const INLINE_EOL_CSS =
+  'none; font-size: 12.5px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;';
 
 export interface DocumentBlameResult {
   repoId: string;
@@ -55,6 +65,9 @@ export class BlameController implements vscode.Disposable {
   readonly onDidBlameStateChange = this.onDidBlameStateChangeEmitter.event;
   private readonly disposables: vscode.Disposable[] = [];
   private cacheGeneration = 0;
+  private inlineUpdateTimer: ReturnType<typeof setTimeout> | undefined;
+  private lastGutterClickKey = '';
+  private lastGutterClickAt = 0;
 
   constructor(
     private readonly cli: GitCli,
@@ -67,20 +80,19 @@ export class BlameController implements vscode.Disposable {
           isWholeLine: false,
           before: {
             margin: '0 14px 0 0',
-            width: '166px',
+            width: '154px',
+            textDecoration: GUTTER_BASE_CSS,
           },
           dark: {
             before: {
               backgroundColor: DARK_HEAT_COLORS[bucket],
-              color: 'rgba(220, 224, 232, 0.9)',
-              border: '1px solid rgba(255, 255, 255, 0.05)',
+              color: 'rgba(182, 188, 200, 0.86)',
             },
           },
           light: {
             before: {
               backgroundColor: LIGHT_HEAT_COLORS[bucket],
-              color: 'rgba(32, 36, 44, 0.88)',
-              border: '1px solid rgba(0, 0, 0, 0.05)',
+              color: 'rgba(72, 78, 92, 0.86)',
             },
           },
         })
@@ -92,10 +104,11 @@ export class BlameController implements vscode.Disposable {
       after: {
         margin: '0 0 0 28px',
         fontStyle: 'italic',
+        textDecoration: INLINE_EOL_CSS,
       },
       dark: {
         after: {
-          color: 'rgba(154, 160, 174, 0.68)',
+          color: 'rgba(154, 160, 174, 0.65)',
         },
       },
       light: {
@@ -112,25 +125,46 @@ export class BlameController implements vscode.Disposable {
       this.statusBarItem,
       this.onDidBlameStateChangeEmitter,
       vscode.window.onDidChangeActiveTextEditor((editor) => {
-        if (editor && this.activeDocs.has(editor.document.uri.toString())) {
-          void this.renderForEditor(editor);
-        } else {
+        if (!editor || editor.document.uri.scheme !== 'file') {
           this.statusBarItem.hide();
+          return;
         }
+        if (this.activeDocs.has(editor.document.uri.toString())) {
+          void this.renderGutterForEditor(editor);
+        }
+        this.scheduleActiveLineInlineBlame(editor, 40);
       }),
       vscode.window.onDidChangeTextEditorSelection((e) => {
-        const key = e.textEditor.document.uri.toString();
-        if (this.activeDocs.has(key)) {
-          void this.updateActiveLineInlineBlame(e.textEditor);
+        const editor = e.textEditor;
+        if (editor.document.uri.scheme !== 'file') {
+          return;
+        }
+        const key = editor.document.uri.toString();
+
+        // Always keep current-line inline blame updated (fast 0ms cache hit when just moving cursor)
+        this.scheduleActiveLineInlineBlame(editor, 30);
+
+        // When left Blame gutter is expanded, clicking anywhere on the left `YYYY/MM/DD author`
+        // attachment places a Mouse empty selection at character 0 -> immediately lock/locate commit & file!
+        if (
+          this.activeDocs.has(key) &&
+          e.kind === vscode.TextEditorSelectionChangeKind.Mouse &&
+          e.selections.length === 1 &&
+          e.selections[0].isEmpty &&
+          e.selections[0].active.character === 0
+        ) {
+          void this.handleBlameGutterClick(editor, e.selections[0].active.line);
         }
       }),
       vscode.workspace.onDidSaveTextDocument((doc) => {
         const key = doc.uri.toString();
         this.cache.delete(key);
-        if (this.activeDocs.has(key)) {
-          for (const editor of vscode.window.visibleTextEditors) {
-            if (editor.document.uri.toString() === key) {
-              void this.renderForEditor(editor);
+        for (const editor of vscode.window.visibleTextEditors) {
+          if (editor.document.uri.toString() === key) {
+            if (this.activeDocs.has(key)) {
+              void this.renderGutterForEditor(editor);
+            } else {
+              this.scheduleActiveLineInlineBlame(editor, 60);
             }
           }
         }
@@ -140,8 +174,27 @@ export class BlameController implements vscode.Disposable {
         const key = doc.uri.toString();
         this.activeDocs.delete(key);
         this.cache.delete(key);
+      }),
+      vscode.workspace.onDidChangeConfiguration((e) => {
+        if (e.affectsConfiguration('ideaGit.inlineCurrentLineBlame')) {
+          const active = vscode.window.activeTextEditor;
+          if (active) {
+            this.scheduleActiveLineInlineBlame(active, 0);
+          }
+        }
       })
     );
+
+    // Activate always-on current-line inline blame for whichever editor is already open on startup
+    if (vscode.window.activeTextEditor) {
+      this.scheduleActiveLineInlineBlame(vscode.window.activeTextEditor, 250);
+    }
+  }
+
+  private isInlineCurrentLineEnabled(): boolean {
+    return vscode.workspace
+      .getConfiguration('ideaGit')
+      .get<boolean>('inlineCurrentLineBlame', true);
   }
 
   isActiveForUri(uri: vscode.Uri): boolean {
@@ -153,7 +206,9 @@ export class BlameController implements vscode.Disposable {
     this.cache.clear();
     for (const editor of vscode.window.visibleTextEditors) {
       if (this.activeDocs.has(editor.document.uri.toString())) {
-        void this.renderForEditor(editor);
+        void this.renderGutterForEditor(editor);
+      } else if (editor === vscode.window.activeTextEditor) {
+        this.scheduleActiveLineInlineBlame(editor, 60);
       }
     }
     this.onDidBlameStateChangeEmitter.fire(undefined);
@@ -216,7 +271,7 @@ export class BlameController implements vscode.Disposable {
   async enableForEditor(editor: vscode.TextEditor): Promise<DocumentBlameResult | null> {
     const key = editor.document.uri.toString();
     this.activeDocs.add(key);
-    const data = await this.renderForEditor(editor);
+    const data = await this.renderGutterForEditor(editor);
     this.onDidBlameStateChangeEmitter.fire(editor.document.uri);
     return data;
   }
@@ -227,8 +282,9 @@ export class BlameController implements vscode.Disposable {
       return;
     }
     this.activeDocs.delete(key);
-    this.clearEditor(editor);
-    this.statusBarItem.hide();
+    this.clearGutterEditor(editor);
+    // Keep always-on current-line inline blame active if enabled
+    this.scheduleActiveLineInlineBlame(editor, 0);
     this.onDidBlameStateChangeEmitter.fire(editor.document.uri);
   }
 
@@ -254,23 +310,53 @@ export class BlameController implements vscode.Disposable {
     await this.enableForEditor(editor);
   }
 
-  private clearEditor(editor: vscode.TextEditor): void {
+  private clearGutterEditor(editor: vscode.TextEditor): void {
     for (const dec of this.gutterDecorationTypes) {
       editor.setDecorations(dec, []);
     }
-    editor.setDecorations(this.inlineDecorationType, []);
   }
 
-  private async renderForEditor(editor: vscode.TextEditor): Promise<DocumentBlameResult | null> {
+  private async handleBlameGutterClick(
+    editor: vscode.TextEditor,
+    zeroLine: number
+  ): Promise<void> {
     const data = await this.getBlameForDocument(editor.document);
     if (!data) {
-      this.clearEditor(editor);
+      return;
+    }
+    const info = data.lineMap.get(zeroLine + 1);
+    if (!info || info.isUncommitted) {
+      return;
+    }
+
+    const clickKey = `${data.repoId}:${info.hash}:${zeroLine}`;
+    const now = Date.now();
+    if (clickKey === this.lastGutterClickKey && now - this.lastGutterClickAt < 250) {
+      return;
+    }
+    this.lastGutterClickKey = clickKey;
+    this.lastGutterClickAt = now;
+
+    await vscode.commands.executeCommand('ideaGit.showCommitInLog', {
+      repoId: data.repoId,
+      hash: info.hash,
+      filePath: info.filename || data.relPath,
+      preserveFocus: true,
+    });
+  }
+
+  private async renderGutterForEditor(
+    editor: vscode.TextEditor
+  ): Promise<DocumentBlameResult | null> {
+    const data = await this.getBlameForDocument(editor.document);
+    if (!data) {
+      this.clearGutterEditor(editor);
       vscode.window.showWarningMessage('当前文件不在已发现的 Git 仓库中。');
       return null;
     }
 
     if (data.lines.length === 0) {
-      this.clearEditor(editor);
+      this.clearGutterEditor(editor);
       vscode.window.showInformationMessage('此文件暂无 Git Blame 历史记录。');
       return data;
     }
@@ -307,28 +393,56 @@ export class BlameController implements vscode.Disposable {
     return data;
   }
 
+  private scheduleActiveLineInlineBlame(editor: vscode.TextEditor, delayMs: number): void {
+    if (this.inlineUpdateTimer) {
+      clearTimeout(this.inlineUpdateTimer);
+      this.inlineUpdateTimer = undefined;
+    }
+    if (delayMs <= 0) {
+      void this.updateActiveLineInlineBlame(editor);
+      return;
+    }
+    this.inlineUpdateTimer = setTimeout(() => {
+      this.inlineUpdateTimer = undefined;
+      void this.updateActiveLineInlineBlame(editor);
+    }, delayMs);
+  }
+
   private async updateActiveLineInlineBlame(
     editor: vscode.TextEditor,
     preloaded?: DocumentBlameResult | null
   ): Promise<void> {
-    const data = preloaded ?? (await this.getBlameForDocument(editor.document));
-    if (!data || !this.activeDocs.has(editor.document.uri.toString())) {
+    const key = editor.document.uri.toString();
+    const shouldShowInline = this.activeDocs.has(key) || this.isInlineCurrentLineEnabled();
+    if (!shouldShowInline || editor.document.uri.scheme !== 'file') {
       editor.setDecorations(this.inlineDecorationType, []);
-      this.statusBarItem.hide();
+      if (vscode.window.activeTextEditor === editor) {
+        this.statusBarItem.hide();
+      }
+      return;
+    }
+
+    const data = preloaded ?? (await this.getBlameForDocument(editor.document));
+    if (!data || data.lines.length === 0) {
+      editor.setDecorations(this.inlineDecorationType, []);
+      if (vscode.window.activeTextEditor === editor) {
+        this.statusBarItem.hide();
+      }
       return;
     }
 
     const activeLineZero = editor.selection.active.line;
     if (activeLineZero < 0 || activeLineZero >= editor.document.lineCount) {
       editor.setDecorations(this.inlineDecorationType, []);
-      this.statusBarItem.hide();
       return;
     }
 
     const info = data.lineMap.get(activeLineZero + 1);
     if (!info) {
       editor.setDecorations(this.inlineDecorationType, []);
-      this.statusBarItem.hide();
+      if (vscode.window.activeTextEditor === editor) {
+        this.statusBarItem.hide();
+      }
       return;
     }
 
@@ -358,15 +472,18 @@ export class BlameController implements vscode.Disposable {
       this.statusBarItem.command = {
         command: 'ideaGit.showCommitInLog',
         title: '在 Git 日志中定位此提交与文件',
-        arguments: [{ repoId: data.repoId, hash: info.hash, filePath: targetFilePath }],
+        arguments: [{ repoId: data.repoId, hash: info.hash, filePath: targetFilePath, preserveFocus: true }],
       };
       this.statusBarItem.show();
-    } else {
+    } else if (vscode.window.activeTextEditor === editor) {
       this.statusBarItem.hide();
     }
   }
 
   dispose(): void {
+    if (this.inlineUpdateTimer) {
+      clearTimeout(this.inlineUpdateTimer);
+    }
     for (const d of this.gutterDecorationTypes) {
       d.dispose();
     }
@@ -380,11 +497,11 @@ export class BlameController implements vscode.Disposable {
 function formatGutterLabel(info: BlameLineInfo, locale: 'zh-CN' | 'en'): string {
   const dateStr = info.isUncommitted
     ? locale === 'en'
-      ? 'Local     '
-      : '本地修改  '
+      ? 'Local'
+      : '本地修改'
     : formatBlameGutterDate(info.authorTime);
-  const authorShort = truncate(info.author, 10);
-  return ` ${dateStr.padEnd(10, ' ')} ${authorShort.padEnd(10, ' ')}`;
+  const authorShort = truncateByDisplayWidth(info.author, 10);
+  return `${dateStr}  ${authorShort}`;
 }
 
 function truncate(s: string, max: number): string {
@@ -409,7 +526,7 @@ function buildBlameHover(
 
   const fullDate = formatFullDateTime(info.authorTime);
   const showLogArgs = encodeURIComponent(
-    JSON.stringify([{ repoId, hash: info.hash, filePath: relPath }])
+    JSON.stringify([{ repoId, hash: info.hash, filePath: relPath, preserveFocus: true }])
   );
   const showDiffArgs = encodeURIComponent(
     JSON.stringify([{ repoId, hash: info.hash, path: relPath }])

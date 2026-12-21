@@ -6,6 +6,7 @@ import {
   extractFallbackSymbols,
   formatBlameDateTime,
   formatBlameGutterDate,
+  truncateByDisplayWidth,
 } from '../../src/git/codeAuthor';
 
 function mkLine(
@@ -121,9 +122,13 @@ describe('codeAuthor attribution & fallback symbol extractor', () => {
     );
   });
 
-  it('formats IDEA blame gutter date and inline datetime cleanly', () => {
+  it('formats IDEA blame gutter date, inline datetime, and CJK-aware author widths cleanly', () => {
     const ts = Math.floor(new Date(2026, 11, 19, 22, 32, 0).getTime() / 1000);
     assert.equal(formatBlameGutterDate(ts), '2026/12/19');
     assert.equal(formatBlameDateTime(ts), '2026/12/19 22:32');
+    assert.equal(truncateByDisplayWidth('yuhang', 10), 'yuhang');
+    assert.equal(truncateByDisplayWidth('李国鑫', 10), '李国鑫');
+    assert.equal(truncateByDisplayWidth('veryLongAuthorName', 10), 'veryLongAu…');
+    assert.equal(truncateByDisplayWidth('一个非常长的中文名字', 10), '一个非常长…');
   });
 });

@@ -179,6 +179,34 @@ export function formatBlameDateTime(timestampSec: number): string {
 }
 
 /**
+ * Truncates text by terminal/UI display column width (CJK / fullwidth chars = 2, ASCII = 1)
+ * so Chinese and English author names align neatly inside the IDEA blame gutter.
+ */
+export function truncateByDisplayWidth(text: string, maxCols: number): string {
+  let width = 0;
+  let out = '';
+  for (const ch of text) {
+    const cp = ch.codePointAt(0) ?? 0;
+    const w =
+      (cp >= 0x1100 && cp <= 0x115f) ||
+      (cp >= 0x2e80 && cp <= 0xa4cf && cp !== 0x303f) ||
+      (cp >= 0xac00 && cp <= 0xd7a3) ||
+      (cp >= 0xf900 && cp <= 0xfaff) ||
+      (cp >= 0xfe10 && cp <= 0xfe6f) ||
+      (cp >= 0xff00 && cp <= 0xff60) ||
+      (cp >= 0xffe0 && cp <= 0xffe6)
+        ? 2
+        : 1;
+    if (width + w > maxCols) {
+      return `${out}…`;
+    }
+    out += ch;
+    width += w;
+  }
+  return out;
+}
+
+/**
  * Lightweight regex fallback when a file's language server has not yet registered
  * a DocumentSymbolProvider (supports Go, TS/JS, Python, Rust, Java/Kotlin/C#).
  */

@@ -443,7 +443,12 @@
         "ideaGit.codeAuthorLens": {
           "type": "boolean",
           "default": true,
-          "description": "在每个方法、函数、类、结构体声明上方显示 IntelliJ IDEA 风格的作者声明（点击展开 Git Blame 注解与提交记录，再次点击记录定位到对应 Commit 与文件）。"
+          "description": "在每个方法、函数、类、结构体声明上方显示 IntelliJ IDEA 风格的作者声明（点击展开/收起左侧 Git Blame 注解栏，点击左侧日期-作者直接定位到对应 Commit 与文件）。"
+        },
+        "ideaGit.inlineCurrentLineBlame": {
+          "type": "boolean",
+          "default": true,
+          "description": "始终在当前光标所在行行尾显示 Git Blame 提交摘要（作者、时间与提交消息）。"
         }
       }
     }

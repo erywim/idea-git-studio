@@ -9,10 +9,8 @@ import { BlameController } from './services/blameController';
 import { BranchPopupService } from './services/branchPopup';
 import {
   CodeAuthorProvider,
-  handleCodeAuthorPickCommit,
   handleCodeAuthorToggleBlame,
   type CodeAuthorExpandArgs,
-  type CodeAuthorHistoryPickArgs,
 } from './services/codeAuthorProvider';
 import { buildEditorThemeSnapshot } from './services/editorTheme';
 import { promptUpdateStrategy } from './services/pullPrompt';
@@ -612,16 +610,20 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       }
     ),
     vscode.commands.registerCommand(
-      'ideaGit.codeAuthorPickCommit',
-      async (args?: CodeAuthorHistoryPickArgs) => {
-        await handleCodeAuthorPickCommit(args);
-      }
-    ),
-    vscode.commands.registerCommand(
       'ideaGit.showCommitInLog',
-      async (arg?: { repoId?: string; hash?: string; filePath?: string }) => {
+      async (arg?: {
+        repoId?: string;
+        hash?: string;
+        filePath?: string;
+        preserveFocus?: boolean;
+      }) => {
         if (arg?.hash) {
-          await gitPanelProvider.focusCommit(arg.hash, arg.filePath, arg.repoId);
+          await gitPanelProvider.focusCommit(
+            arg.hash,
+            arg.filePath,
+            arg.repoId,
+            Boolean(arg.preserveFocus)
+          );
         } else {
           if (arg?.repoId) {
             repoManager.setActiveRepo(arg.repoId);
