@@ -11,8 +11,8 @@
 [![VS Code Marketplace Version](https://img.shields.io/visual-studio-marketplace/v/erywim.idea-git-for-vscode?style=flat-square&logo=visual-studio-code&label=VS%20Code%20Marketplace&color=3574F0)](https://marketplace.visualstudio.com/items?itemName=erywim.idea-git-for-vscode)
 [![VS Code Marketplace Installs](https://img.shields.io/visual-studio-marketplace/i/erywim.idea-git-for-vscode?style=flat-square&color=57965C)](https://marketplace.visualstudio.com/items?itemName=erywim.idea-git-for-vscode)
 [![VS Code Marketplace Rating](https://img.shields.io/visual-studio-marketplace/r/erywim.idea-git-for-vscode?style=flat-square&color=E0861F)](https://marketplace.visualstudio.com/items?itemName=erywim.idea-git-for-vscode)
-[![GitHub Stars](https://img.shields.io/github/stars/erywim/ideaGitForVSCode?style=flat-square&logo=github)](https://github.com/erywim/ideaGitForVSCode)
-[![License](https://img.shields.io/github/license/erywim/ideaGitForVSCode?style=flat-square)](./LICENSE)
+[![GitHub Stars](https://img.shields.io/github/stars/erywim/idea-git-studio?style=flat-square&logo=github)](https://github.com/erywim/idea-git-studio)
+[![License](https://img.shields.io/github/license/erywim/idea-git-studio?style=flat-square)](./LICENSE)
 [![VS Code Engine](https://img.shields.io/badge/VS%20Code-%3E%3D1.85.0-007ACC?style=flat-square&logo=visual-studio-code)](https://code.visualstudio.com/)
 
 [简体中文](./README.md) | **English**
@@ -50,7 +50,7 @@ If you love the effortless Git workflow in **IntelliJ IDEA, WebStorm, PyCharm, G
   ```bash
   code --install-extension erywim.idea-git-for-vscode
   ```
-- **Offline VSIX**: Download a `.vsix` package from [GitHub Releases](https://github.com/erywim/ideaGitForVSCode/releases), then run **Install from VSIX...** from the Extensions view menu.
+- **Offline VSIX**: Download a `.vsix` package from [GitHub Releases](https://github.com/erywim/idea-git-studio/releases), then run **Install from VSIX...** from the Extensions view menu.
 
 ### 2. Get Productive in 3 Steps
 
@@ -264,8 +264,8 @@ Contributions, bug reports, and feature requests are always welcome!
 
 ```bash
 # 1. Clone and install dependencies
-git clone https://github.com/erywim/ideaGitForVSCode.git
-cd ideaGitForVSCode
+git clone https://github.com/erywim/idea-git-studio.git
+cd idea-git-studio
 npm install
 
 # 2. Typecheck & run tests
@@ -285,7 +285,7 @@ npm run package
 ## 📄 License & Support
 
 - License: [MIT License](./LICENSE)
-- Issues & Feature Requests: [GitHub Issues](https://github.com/erywim/ideaGitForVSCode/issues)
+- Issues & Feature Requests: [GitHub Issues](https://github.com/erywim/idea-git-studio/issues)
 - Release History: [CHANGELOG.md](./CHANGELOG.md)
 
-If **IDEA Git** makes your VS Code workflow smoother, consider giving it a ⭐ on [GitHub](https://github.com/erywim/ideaGitForVSCode) or leaving a review on the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=erywim.idea-git-for-vscode&ssr=false#review-details)!
+If **IDEA Git** makes your VS Code workflow smoother, consider giving it a ⭐ on [GitHub](https://github.com/erywim/idea-git-studio) or leaving a review on the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=erywim.idea-git-for-vscode&ssr=false#review-details)!

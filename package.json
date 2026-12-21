@@ -7,11 +7,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/erywim/ideaGitForVSCode.git"
+    "url": "https://github.com/erywim/idea-git-studio.git"
   },
-  "homepage": "https://github.com/erywim/ideaGitForVSCode#readme",
+  "homepage": "https://github.com/erywim/idea-git-studio#readme",
   "bugs": {
-    "url": "https://github.com/erywim/ideaGitForVSCode/issues"
+    "url": "https://github.com/erywim/idea-git-studio/issues"
   },
   "galleryBanner": {
     "color": "#1E1F22",

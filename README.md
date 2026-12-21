@@ -11,8 +11,8 @@
 [![VS Code Marketplace Version](https://img.shields.io/visual-studio-marketplace/v/erywim.idea-git-for-vscode?style=flat-square&logo=visual-studio-code&label=VS%20Code%20Marketplace&color=3574F0)](https://marketplace.visualstudio.com/items?itemName=erywim.idea-git-for-vscode)
 [![VS Code Marketplace Installs](https://img.shields.io/visual-studio-marketplace/i/erywim.idea-git-for-vscode?style=flat-square&color=57965C)](https://marketplace.visualstudio.com/items?itemName=erywim.idea-git-for-vscode)
 [![VS Code Marketplace Rating](https://img.shields.io/visual-studio-marketplace/r/erywim.idea-git-for-vscode?style=flat-square&color=E0861F)](https://marketplace.visualstudio.com/items?itemName=erywim.idea-git-for-vscode)
-[![GitHub Stars](https://img.shields.io/github/stars/erywim/ideaGitForVSCode?style=flat-square&logo=github)](https://github.com/erywim/ideaGitForVSCode)
-[![License](https://img.shields.io/github/license/erywim/ideaGitForVSCode?style=flat-square)](./LICENSE)
+[![GitHub Stars](https://img.shields.io/github/stars/erywim/idea-git-studio?style=flat-square&logo=github)](https://github.com/erywim/idea-git-studio)
+[![License](https://img.shields.io/github/license/erywim/idea-git-studio?style=flat-square)](./LICENSE)
 [![VS Code Engine](https://img.shields.io/badge/VS%20Code-%3E%3D1.85.0-007ACC?style=flat-square&logo=visual-studio-code)](https://code.visualstudio.com/)
 
 **简体中文** | [English](./README.en.md)
@@ -50,7 +50,7 @@
   ```bash
   code --install-extension erywim.idea-git-for-vscode
   ```
-- **离线安装**：从 [GitHub Releases](https://github.com/erywim/ideaGitForVSCode/releases) 下载 `.vsix` 安装包，在扩展面板右上角 `...` 中选择「从 VSIX 安装...」。
+- **离线安装**：从 [GitHub Releases](https://github.com/erywim/idea-git-studio/releases) 下载 `.vsix` 安装包，在扩展面板右上角 `...` 中选择「从 VSIX 安装...」。
 
 ### 2. 三步开始使用
 
@@ -264,8 +264,8 @@
 
 ```bash
 # 1. 克隆仓库并安装依赖
-git clone https://github.com/erywim/ideaGitForVSCode.git
-cd ideaGitForVSCode
+git clone https://github.com/erywim/idea-git-studio.git
+cd idea-git-studio
 npm install
 
 # 2. 类型检查与测试
@@ -285,7 +285,7 @@ npm run package
 ## 📄 开源协议与支持
 
 - 开源协议：[MIT License](./LICENSE)
-- 问题反馈与功能建议：[GitHub Issues](https://github.com/erywim/ideaGitForVSCode/issues)
+- 问题反馈与功能建议：[GitHub Issues](https://github.com/erywim/idea-git-studio/issues)
 - 版本更新记录：[CHANGELOG.md](./CHANGELOG.md)
 
-如果 **IDEA Git** 让你的 VS Code 开发体验更顺手，欢迎在 [GitHub](https://github.com/erywim/ideaGitForVSCode) 点一颗 ⭐ Star，或在 [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=erywim.idea-git-for-vscode&ssr=false#review-details) 留下五星好评！
+如果 **IDEA Git** 让你的 VS Code 开发体验更顺手，欢迎在 [GitHub](https://github.com/erywim/idea-git-studio) 点一颗 ⭐ Star，或在 [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=erywim.idea-git-for-vscode&ssr=false#review-details) 留下五星好评！
