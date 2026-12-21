@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.8
+
+- **Delete Matching Remote Branch**: Add an option when deleting a local branch to also delete its matching remote tracking branch in one step.
+- **Background Auto-Fetch & Stale Ref Pruning**: Add periodic background auto-fetch with offline recovery and automatically prune stale remote-tracking refs when deleting branches.
+- **Log Refresh & Linked Worktree Watching**: Reload commit details reliably on log refresh and watch linked worktree `.git` directories for live updates.
+
 ## 1.0.7
 
 - **Standalone Push Panel**: Add a dedicated full-size Push editor panel (`PushPanelManager`) with multi-remote switching, commit list, changed files tree, Diff preview, and live push output.
