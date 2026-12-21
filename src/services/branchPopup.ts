@@ -331,11 +331,13 @@ export class BranchPopupService implements vscode.Disposable {
           );
           await this.callbacks.onMutated();
           if (result.status === 'updated') {
+            const suffix = result.offlineFallback ? '（离线使用本地缓存）' : '';
             vscode.window.showInformationMessage(
-              `已更新分支 ${branch.name} (${result.fromHash?.slice(0, 7)} → ${result.toHash?.slice(0, 7)})。`
+              `已更新分支 ${branch.name} (${result.fromHash?.slice(0, 7)} → ${result.toHash?.slice(0, 7)})${suffix}。`
             );
           } else if (result.status === 'up-to-date') {
-            vscode.window.showInformationMessage(`分支 ${branch.name} 已是最新。`);
+            const suffix = result.offlineFallback ? '（当前离线，基于本地缓存）' : '';
+            vscode.window.showInformationMessage(`分支 ${branch.name} 已是最新${suffix}。`);
           } else if (result.status === 'ahead') {
             vscode.window.showInformationMessage(`分支 ${branch.name} 领先远程，无需更新。`);
           } else if (result.status === 'no-upstream') {
@@ -401,9 +403,13 @@ export class BranchPopupService implements vscode.Disposable {
             '删除'
           );
           if (confirm === '删除') {
-            await this.ops.deleteBranch(repoRoot, branch.name, branch.type, opCb);
+            const delRes = await this.ops.deleteBranch(repoRoot, branch.name, branch.type, opCb);
             await this.callbacks.onMutated();
-            vscode.window.showInformationMessage(`已删除分支 ${branch.name}。`);
+            vscode.window.showInformationMessage(
+              delRes.alreadyDeletedOnRemote
+                ? `远程分支 ${branch.name} 在远端已不存在，已清理本地残留引用。`
+                : `已删除分支 ${branch.name}。`
+            );
           }
           break;
         }

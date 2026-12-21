@@ -921,4 +921,118 @@ describe('Edge Cases: Empty Repo, Detached HEAD, Binary Diff, Single-Hunk Revert
     const remoteRefs = await cli.exec(['for-each-ref', 'refs/heads'], { cwd: bare, silent: true });
     assert.equal(remoteRefs.stdout.trim(), '');
   });
+
+  it('gracefully prunes stale remote-tracking branch when remote ref was already deleted on server', async () => {
+    const bare = path.join(tmpDir, 'stale-del-bare.git');
+    const repo = path.join(tmpDir, 'stale-del-repo');
+    await fs.mkdir(bare, { recursive: true });
+    await fs.mkdir(repo, { recursive: true });
+    await cli.exec(['init', '--bare', '-b', 'main'], { cwd: bare });
+    await cli.exec(['init', '-b', 'main'], { cwd: repo });
+    await cli.exec(['config', 'user.name', 'Test'], { cwd: repo });
+    await cli.exec(['config', 'user.email', 'test@example.com'], { cwd: repo });
+    await cli.exec(['remote', 'add', 'origin', bare], { cwd: repo });
+
+    await fs.writeFile(path.join(repo, 'a.txt'), 'init\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: repo });
+    await cli.exec(['commit', '-m', 'init'], { cwd: repo });
+    await cli.exec(['push', '-u', 'origin', 'main'], { cwd: repo });
+
+    // Create & push fix/base-image-mirror, then delete it directly on bare server (simulating PR auto-delete)
+    await cli.exec(['checkout', '-b', 'fix/base-image-mirror'], { cwd: repo });
+    await cli.exec(['push', 'origin', 'fix/base-image-mirror'], { cwd: repo });
+    await cli.exec(['checkout', 'main'], { cwd: repo });
+    await cli.exec(['branch', '-D', 'refs/heads/fix/base-image-mirror'], {
+      cwd: bare,
+      allowNonZero: true,
+    });
+    await cli.exec(['update-ref', '-d', 'refs/heads/fix/base-image-mirror'], { cwd: bare });
+
+    // Local still has stale refs/remotes/origin/fix/base-image-mirror
+    assert.equal(await ops.hasRemoteTrackingBranch(repo, 'origin/fix/base-image-mirror'), true);
+
+    // Deleting via ops.deleteBranch must NOT throw "remote ref does not exist", and must prune local tracking ref
+    const delRes = await ops.deleteBranch(repo, 'origin/fix/base-image-mirror', 'remote');
+    assert.equal(delRes.alreadyDeletedOnRemote, true);
+    assert.equal(await ops.hasRemoteTrackingBranch(repo, 'origin/fix/base-image-mirror'), false);
+  });
+
+  it('auto-fetches all remote branches silently and allows offline recovery from cached remote refs', async () => {
+    const bare = path.join(tmpDir, 'autofetch-bare.git');
+    const peer = path.join(tmpDir, 'autofetch-peer');
+    const local = path.join(tmpDir, 'autofetch-local');
+    await fs.mkdir(bare, { recursive: true });
+    await fs.mkdir(peer, { recursive: true });
+    await fs.mkdir(local, { recursive: true });
+
+    await cli.exec(['init', '--bare', '-b', 'main'], { cwd: bare });
+    await cli.exec(['init', '-b', 'main'], { cwd: peer });
+    await cli.exec(['config', 'user.name', 'Peer'], { cwd: peer });
+    await cli.exec(['config', 'user.email', 'peer@example.com'], { cwd: peer });
+    await cli.exec(['remote', 'add', 'origin', bare], { cwd: peer });
+
+    await fs.writeFile(path.join(peer, 'f.txt'), 'v1\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: peer });
+    await cli.exec(['commit', '-m', 'c1'], { cwd: peer });
+    await cli.exec(['push', '-u', 'origin', 'main'], { cwd: peer });
+    await cli.exec(['checkout', '-b', 'dev'], { cwd: peer });
+    await cli.exec(['push', '-u', 'origin', 'dev'], { cwd: peer });
+
+    // Clone into local
+    await cli.exec(['clone', bare, local], { cwd: tmpDir });
+    await cli.exec(['config', 'user.name', 'Local'], { cwd: local });
+    await cli.exec(['config', 'user.email', 'local@example.com'], { cwd: local });
+    await cli.exec(['checkout', '-b', 'dev', '--track', 'origin/dev'], { cwd: local });
+    await cli.exec(['checkout', 'main'], { cwd: local });
+
+    // Peer pushes new commits to BOTH main and dev, plus a brand-new remote branch feat/offline-inspect
+    await cli.exec(['checkout', 'main'], { cwd: peer });
+    await fs.writeFile(path.join(peer, 'f.txt'), 'v2-main\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: peer });
+    await cli.exec(['commit', '-m', 'remote main commit'], { cwd: peer });
+    await cli.exec(['push', 'origin', 'main'], { cwd: peer });
+
+    await cli.exec(['checkout', 'dev'], { cwd: peer });
+    await fs.writeFile(path.join(peer, 'dev.txt'), 'v2-dev\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: peer });
+    await cli.exec(['commit', '-m', 'remote dev commit'], { cwd: peer });
+    await cli.exec(['push', 'origin', 'dev'], { cwd: peer });
+
+    await cli.exec(['checkout', '-b', 'feat/offline-inspect'], { cwd: peer });
+    await fs.writeFile(path.join(peer, 'feat.txt'), 'feature\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: peer });
+    await cli.exec(['commit', '-m', 'remote feature commit'], { cwd: peer });
+    await cli.exec(['push', 'origin', 'feat/offline-inspect'], { cwd: peer });
+
+    // Background silent auto-fetch pulls all remote commits without moving HEAD or working tree
+    const diff = await ops.fetchAllSilent(local);
+    assert.equal(diff.changed, true);
+    assert.ok(diff.updatedRefs.includes('origin/main'));
+    assert.ok(diff.updatedRefs.includes('origin/dev'));
+    assert.ok(diff.addedRefs.includes('origin/feat/offline-inspect'));
+    assert.equal(await fs.readFile(path.join(local, 'f.txt'), 'utf8'), 'v1\n');
+
+    // Simulate going OFFLINE by pointing origin to an unreachable non-existent path
+    await cli.exec(['remote', 'set-url', 'origin', path.join(tmpDir, 'offline-missing.git')], {
+      cwd: local,
+    });
+
+    // 1. Offline non-current branch update fast-forwards `dev` from locally cached `origin/dev`
+    const updRes = await ops.updateBranchWithoutCheckout(local, 'dev');
+    assert.equal(updRes.status, 'updated');
+    assert.equal(updRes.offlineFallback, true);
+
+    // 2. Offline pull recovers cached `origin/main` commit onto `main` when user confirms
+    let offlinePromptCalled = false;
+    await ops.pull(local, false, {
+      confirmOfflineApplyCachedRemote: async (remoteRef, count) => {
+        offlinePromptCalled = true;
+        assert.equal(remoteRef, 'origin/main');
+        assert.equal(count, 1);
+        return true;
+      },
+    });
+    assert.equal(offlinePromptCalled, true);
+    assert.equal(await fs.readFile(path.join(local, 'f.txt'), 'utf8'), 'v2-main\n');
+  });
 });

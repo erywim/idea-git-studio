@@ -999,9 +999,15 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
         if (confirm !== '删除') {
           return;
         }
-        await this.ops.deleteBranch(repoRoot, branch.name, branch.type, opCb);
+        const delRes = await this.ops.deleteBranch(repoRoot, branch.name, branch.type, opCb);
         await this.hooks.onMutated();
-        this.post({ type: 'toast', level: 'info', message: `已删除分支 ${branch.name}。` });
+        this.post({
+          type: 'toast',
+          level: 'info',
+          message: delRes.alreadyDeletedOnRemote
+            ? `远程分支 ${branch.name} 在远端已不存在，已清理本地残留引用。`
+            : `已删除分支 ${branch.name}。`,
+        });
         break;
       }
       case 'push': {
@@ -1067,16 +1073,18 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
         await this.hooks.onMutated();
 
         if (result.status === 'updated') {
+          const suffix = result.offlineFallback ? '（离线使用本地缓存）' : '';
           this.post({
             type: 'toast',
             level: 'info',
-            message: `已更新分支 ${branch.name} (${result.fromHash?.slice(0, 7)} → ${result.toHash?.slice(0, 7)})。`,
+            message: `已更新分支 ${branch.name} (${result.fromHash?.slice(0, 7)} → ${result.toHash?.slice(0, 7)})${suffix}。`,
           });
         } else if (result.status === 'up-to-date') {
+          const suffix = result.offlineFallback ? '（当前离线，基于本地缓存）' : '';
           this.post({
             type: 'toast',
             level: 'info',
-            message: `分支 ${branch.name} 已是最新 (${result.remoteName}/${result.remoteBranch})。`,
+            message: `分支 ${branch.name} 已是最新 (${result.remoteName}/${result.remoteBranch})${suffix}。`,
           });
         } else if (result.status === 'ahead') {
           this.post({

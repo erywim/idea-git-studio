@@ -15,7 +15,9 @@ import {
   GitCommandError,
   isLocalChangesOverwriteError,
   isMergeConflictError,
+  isNetworkError,
   isRebaseNoChangesError,
+  isRemoteRefMissingError,
   isUntrackedOverwriteError,
   parseUntrackedOverwriteFiles,
 } from './cli';
@@ -52,6 +54,11 @@ export interface OperationCallbacks {
   confirmUntrackedBackup?: (files: string[]) => Promise<boolean>;
   confirmStashAndRetry?: (actionLabel: string) => Promise<boolean>;
   confirmForceDeleteBranch?: (branchName: string, reason: string) => Promise<boolean>;
+  confirmOfflineApplyCachedRemote?: (
+    remoteRef: string,
+    incomingCount: number,
+    isRebase: boolean
+  ) => Promise<boolean>;
   resolveUnstagedBeforeContinue?: (
     files: string[],
     opLabel: string
@@ -87,6 +94,64 @@ export interface UpdateBranchResult {
   remoteBranch?: string;
   fromHash?: string;
   toHash?: string;
+  offlineFallback?: boolean;
+}
+
+export interface DeleteBranchResult {
+  alreadyDeletedOnRemote?: boolean;
+}
+
+export interface RemoteRefsDiff {
+  changed: boolean;
+  updatedRefs: string[];
+  addedRefs: string[];
+  prunedRefs: string[];
+}
+
+export function parseRemoteRefsMap(stdout: string): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const line of stdout.split(/\r?\n/)) {
+    const tab = line.indexOf('\t');
+    if (tab <= 0) {
+      continue;
+    }
+    const sha = line.slice(0, tab).trim();
+    const ref = line.slice(tab + 1).trim();
+    if (sha && ref && !ref.endsWith('/HEAD')) {
+      map.set(ref.replace(/^refs\/remotes\//, ''), sha);
+    }
+  }
+  return map;
+}
+
+export function diffRemoteRefsSnapshot(
+  before: Map<string, string>,
+  after: Map<string, string>
+): RemoteRefsDiff {
+  const updatedRefs: string[] = [];
+  const addedRefs: string[] = [];
+  const prunedRefs: string[] = [];
+
+  for (const [ref, sha] of after) {
+    const prev = before.get(ref);
+    if (prev === undefined) {
+      addedRefs.push(ref);
+    } else if (prev !== sha) {
+      updatedRefs.push(ref);
+    }
+  }
+  for (const ref of before.keys()) {
+    if (!after.has(ref)) {
+      prunedRefs.push(ref);
+    }
+  }
+
+  return {
+    changed: updatedRefs.length > 0 || addedRefs.length > 0 || prunedRefs.length > 0,
+    updatedRefs,
+    addedRefs,
+    prunedRefs,
+  };
 }
 
 export function suggestWorktreePath(repoRoot: string, branchName: string): string {
@@ -170,6 +235,30 @@ export class GitOperations {
       signal: control?.signal,
       onOutput: control?.onOutput,
     });
+  }
+
+  /**
+   * Background silent fetch (`git fetch --all --prune`) that returns an exact diff
+   * of updated, added, and pruned remote-tracking refs so callers only refresh UI
+   * and log concise console entries when remote state actually changed.
+   */
+  async fetchAllSilent(repoRoot: string, signal?: AbortSignal): Promise<RemoteRefsDiff> {
+    const readRefs = async (): Promise<Map<string, string>> => {
+      const res = await this.cli.exec(
+        ['for-each-ref', '--format=%(objectname)\t%(refname)', 'refs/remotes'],
+        { cwd: repoRoot, silent: true, allowNonZero: true }
+      );
+      return parseRemoteRefsMap(res.stdout);
+    };
+
+    const before = await readRefs();
+    await this.cli.exec(['fetch', '--all', '--prune'], {
+      cwd: repoRoot,
+      silent: true,
+      signal,
+    });
+    const after = await readRefs();
+    return diffRemoteRefsSnapshot(before, after);
   }
 
   /**
@@ -274,18 +363,61 @@ export class GitOperations {
     const args = rebase
       ? ['pull', '--progress', '--rebase']
       : ['pull', '--progress', '--no-rebase'];
-    await this.runWithPreservedChanges(
-      repoRoot,
-      label,
-      async () => {
-        await this.cli.exec(args, {
-          cwd: repoRoot,
-          signal: control?.signal,
-          onOutput: control?.onOutput,
-        });
-      },
-      callbacks
-    );
+    try {
+      await this.runWithPreservedChanges(
+        repoRoot,
+        label,
+        async () => {
+          await this.cli.exec(args, {
+            cwd: repoRoot,
+            signal: control?.signal,
+            onOutput: control?.onOutput,
+          });
+        },
+        callbacks
+      );
+    } catch (error) {
+      // Offline recovery: if network failed during pull, check whether earlier auto-fetch
+      // already cached incoming commits locally under the upstream remote-tracking ref.
+      if (isNetworkError(error) && callbacks.confirmOfflineApplyCachedRemote) {
+        const upstreamRes = await this.cli.exec(
+          ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'],
+          { cwd: repoRoot, silent: true, allowNonZero: true }
+        );
+        const upstreamRef = upstreamRes.exitCode === 0 ? upstreamRes.stdout.trim() : '';
+        if (upstreamRef) {
+          const countRes = await this.cli.exec(['rev-list', '--count', `HEAD..${upstreamRef}`], {
+            cwd: repoRoot,
+            silent: true,
+            allowNonZero: true,
+          });
+          const incomingCount = Number.parseInt(countRes.stdout.trim(), 10) || 0;
+          if (incomingCount > 0) {
+            const applyOffline = await callbacks.confirmOfflineApplyCachedRemote(
+              upstreamRef,
+              incomingCount,
+              rebase
+            );
+            if (applyOffline) {
+              await this.runWithPreservedChanges(
+                repoRoot,
+                `${label} (offline from ${upstreamRef})`,
+                async () => {
+                  await this.cli.exec([rebase ? 'rebase' : 'merge', upstreamRef], {
+                    cwd: repoRoot,
+                    signal: control?.signal,
+                    onOutput: control?.onOutput,
+                  });
+                },
+                callbacks
+              );
+              return;
+            }
+          }
+        }
+      }
+      throw error;
+    }
   }
 
   /**
@@ -344,10 +476,24 @@ export class GitOperations {
     }
 
     // 1. Fetch latest remote tip into refs/remotes/<remote>/<remoteBranch>
-    await this.cli.exec(
-      ['fetch', '--progress', remoteName, `+refs/heads/${remoteBranch}:refs/remotes/${remoteName}/${remoteBranch}`],
-      { cwd: repoRoot }
-    );
+    // If offline/network fails but the remote-tracking ref is already cached locally
+    // (e.g. via periodic auto-fetch), gracefully fall back to the cached ref!
+    let offlineFallback = false;
+    try {
+      await this.cli.exec(
+        ['fetch', '--progress', remoteName, `+refs/heads/${remoteBranch}:refs/remotes/${remoteName}/${remoteBranch}`],
+        { cwd: repoRoot }
+      );
+    } catch (err) {
+      if (
+        isNetworkError(err) &&
+        (await this.hasRemoteTrackingBranch(repoRoot, `${remoteName}/${remoteBranch}`))
+      ) {
+        offlineFallback = true;
+      } else {
+        throw err;
+      }
+    }
 
     const localHashRes = await this.cli.exec(['rev-parse', `refs/heads/${branchName}`], {
       cwd: repoRoot,
@@ -361,7 +507,15 @@ export class GitOperations {
     const toHash = remoteHashRes.stdout.trim();
 
     if (fromHash === toHash) {
-      return { status: 'up-to-date', branchName, remoteName, remoteBranch, fromHash, toHash };
+      return {
+        status: 'up-to-date',
+        branchName,
+        remoteName,
+        remoteBranch,
+        fromHash,
+        toHash,
+        offlineFallback,
+      };
     }
 
     // 2. Check if local branch can be cleanly fast-forwarded
@@ -375,7 +529,15 @@ export class GitOperations {
         ['fetch', '.', `refs/remotes/${remoteName}/${remoteBranch}:refs/heads/${branchName}`],
         { cwd: repoRoot }
       );
-      return { status: 'updated', branchName, remoteName, remoteBranch, fromHash, toHash };
+      return {
+        status: 'updated',
+        branchName,
+        remoteName,
+        remoteBranch,
+        fromHash,
+        toHash,
+        offlineFallback,
+      };
     }
 
     // 3. Check if local branch is strictly ahead (no incoming commits)
@@ -384,10 +546,26 @@ export class GitOperations {
       { cwd: repoRoot, silent: true, allowNonZero: true }
     );
     if (isAheadOnly.exitCode === 0) {
-      return { status: 'ahead', branchName, remoteName, remoteBranch, fromHash, toHash };
+      return {
+        status: 'ahead',
+        branchName,
+        remoteName,
+        remoteBranch,
+        fromHash,
+        toHash,
+        offlineFallback,
+      };
     }
 
-    return { status: 'diverged', branchName, remoteName, remoteBranch, fromHash, toHash };
+    return {
+      status: 'diverged',
+      branchName,
+      remoteName,
+      remoteBranch,
+      fromHash,
+      toHash,
+      offlineFallback,
+    };
   }
 
   async fetchRemoteBranch(repoRoot: string, remoteFullName: string): Promise<void> {
@@ -731,33 +909,61 @@ export class GitOperations {
     branchName: string,
     branchType: 'local' | 'remote',
     callbacks: OperationCallbacks = {}
-  ): Promise<void> {
+  ): Promise<DeleteBranchResult> {
     if (branchType === 'remote') {
-      const slashIdx = branchName.indexOf('/');
-      if (slashIdx < 1 || slashIdx === branchName.length - 1) {
-        throw new Error(`无法解析远程分支名称: ${branchName}`);
-      }
-      const remote = branchName.slice(0, slashIdx);
-      const shortBranch = branchName.slice(slashIdx + 1);
+      const remotesOut = await this.cli.exec(['remote'], {
+        cwd: repoRoot,
+        silent: true,
+        allowNonZero: true,
+      });
+      const configuredRemotes = remotesOut.stdout
+        .split(/\r?\n/)
+        .map((r) => r.trim())
+        .filter(Boolean)
+        .sort((a, b) => b.length - a.length);
 
-      await this.cli.exec(['push', remote, '--delete', shortBranch], { cwd: repoRoot });
+      let remote = configuredRemotes.find((r) => branchName.startsWith(`${r}/`)) ?? '';
+      let shortBranch = remote ? branchName.slice(remote.length + 1) : '';
+      if (!remote || !shortBranch) {
+        const slashIdx = branchName.indexOf('/');
+        if (slashIdx < 1 || slashIdx === branchName.length - 1) {
+          throw new Error(`无法解析远程分支名称: ${branchName}`);
+        }
+        remote = branchName.slice(0, slashIdx);
+        shortBranch = branchName.slice(slashIdx + 1);
+      }
+
+      let alreadyDeletedOnRemote = false;
+      try {
+        await this.cli.exec(['push', remote, '--delete', shortBranch], { cwd: repoRoot });
+      } catch (err) {
+        if (isRemoteRefMissingError(err)) {
+          // Remote branch was already deleted on the server (e.g. after PR merge) —
+          // prune stale local remote-tracking ref cleanly instead of failing!
+          alreadyDeletedOnRemote = true;
+        } else {
+          throw err;
+        }
+      }
+
       await this.cli.exec(['fetch', remote, '--prune'], {
         cwd: repoRoot,
         allowNonZero: true,
       });
 
-      // Explicitly ensure stale local tracking ref is pruned
+      // Explicitly ensure stale local tracking ref is removed even if fetch failed/offline
       if (await this.hasRemoteTrackingBranch(repoRoot, branchName)) {
         await this.cli.exec(['update-ref', '-d', `refs/remotes/${branchName}`], {
           cwd: repoRoot,
           allowNonZero: true,
         });
       }
-      return;
+      return { alreadyDeletedOnRemote };
     }
 
     try {
       await this.cli.exec(['branch', '-d', branchName], { cwd: repoRoot });
+      return {};
     } catch (error) {
       const msg = error instanceof GitCommandError ? error.stderr || error.message : String(error);
       if (
@@ -767,7 +973,7 @@ export class GitOperations {
         const forceOk = await callbacks.confirmForceDeleteBranch(branchName, msg);
         if (forceOk) {
           await this.cli.exec(['branch', '-D', branchName], { cwd: repoRoot });
-          return;
+          return {};
         }
       }
       throw error;

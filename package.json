@@ -427,6 +427,18 @@
           ],
           "default": "auto",
           "description": "打开 Worktree 时的窗口方式：auto（macOS 检测到开启 window.nativeTabs 合并窗口时自动追加到标签栏末尾，否则新建独立窗口）、nativeTab（总是追加为新窗口标签页）、newWindow（总是新建独立窗口）。"
+        },
+        "ideaGit.autoFetch": {
+          "type": "boolean",
+          "default": true,
+          "description": "定时在后台自动执行 git fetch --all --prune，提前拉取并缓存所有远程分支提交到本地（无需切换分支即可查看远端更新，并支持断网离线查看与恢复）。"
+        },
+        "ideaGit.autoFetchIntervalSeconds": {
+          "type": "number",
+          "default": 180,
+          "minimum": 30,
+          "maximum": 3600,
+          "description": "后台自动提取远程的间隔秒数（默认 180 秒，范围 30–3600 秒）。"
         }
       }
     }

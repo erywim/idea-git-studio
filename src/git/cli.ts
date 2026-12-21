@@ -268,6 +268,10 @@ export class GitCli {
     this.runningCommands.clear();
   }
 
+  hasRunningCommands(): boolean {
+    return this.runningCommands.size > 0;
+  }
+
   /**
    * Records a synthetic console entry for non-CLI mutating actions
    * (e.g. IDEA shelf patch writes or deleting untracked files from disk).
@@ -708,6 +712,40 @@ export function isRebaseNoChangesError(error: unknown): boolean {
     text.includes("No changes - did you forget to use 'git add'?") ||
     text.includes('The previous cherry-pick is now empty') ||
     text.includes('nothing to commit, working tree clean')
+  );
+}
+
+export function isRemoteRefMissingError(error: unknown): boolean {
+  const text = getGitErrorMessage(error, '');
+  return (
+    /remote ref does not exist/i.test(text) ||
+    /couldn't find remote ref/i.test(text) ||
+    /dst refspec .* does not match any/i.test(text) ||
+    text.includes('远程引用不存在') ||
+    text.includes('无法找到远程引用')
+  );
+}
+
+export function isNetworkError(error: unknown): boolean {
+  const text = getGitErrorMessage(error, '');
+  return (
+    /Could not resolve host/i.test(text) ||
+    /Could not resolve hostname/i.test(text) ||
+    /Could not read from remote repository/i.test(text) ||
+    /Failed to connect/i.test(text) ||
+    /Connection timed out/i.test(text) ||
+    /Operation timed out/i.test(text) ||
+    /Connection refused/i.test(text) ||
+    /Connection reset/i.test(text) ||
+    /Network is unreachable/i.test(text) ||
+    /No route to host/i.test(text) ||
+    /Temporary failure in name resolution/i.test(text) ||
+    /nodename nor servname provided/i.test(text) ||
+    /Unable to access/i.test(text) ||
+    /does not appear to be a git repository/i.test(text) ||
+    text.includes('无法解析主机') ||
+    text.includes('无法连接到') ||
+    text.includes('网络连接不可达')
   );
 }
 

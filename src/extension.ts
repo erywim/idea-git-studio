@@ -4,6 +4,7 @@ import { getGitErrorMessage, GitCli, isGitCommandCancelledError, isMergeConflict
 import { GitOperations, type OperationCallbacks } from './git/operations';
 import { buildRemoteLink } from './git/remoteUrl';
 import { RepoManager } from './git/repoManager';
+import { AutoFetchService } from './services/autoFetchService';
 import { BlameController } from './services/blameController';
 import { BranchPopupService } from './services/branchPopup';
 import { buildEditorThemeSnapshot } from './services/editorTheme';
@@ -144,6 +145,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         '强制删除'
       );
       return choice === '强制删除';
+    },
+    confirmOfflineApplyCachedRemote: async (remoteRef, incomingCount, isRebase) => {
+      const actionText = isRebase ? '离线变基恢复' : '离线合并恢复';
+      const choice = await vscode.window.showWarningMessage(
+        `网络连接失败，但后台定时拉取已在本地缓存了 ${remoteRef} 的 ${incomingCount} 个新提交。是否使用本地缓存执行${isRebase ? '变基 (Rebase)' : '合并 (Merge)'}？`,
+        { modal: true },
+        actionText
+      );
+      return choice === actionText;
     },
     onPreOpStashSaved: async (stashHash) => {
       const repo = repoManager.findRepoForFile(repoRoot) ?? repoManager.getActiveRepo();
@@ -289,11 +299,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     return { repoId: repo.id, repoRoot: repo.rootPath, relPath };
   };
 
+  const autoFetchService = new AutoFetchService(cli, ops, repoManager, refreshAllViews);
+
   context.subscriptions.push(
     output,
     { dispose: unsubLog },
     { dispose: () => cli.killAllRunning() },
     worktreeOpener,
+    autoFetchService,
     repoManager,
     diffManager,
     mergeManager,
