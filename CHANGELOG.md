@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.9
 
 - **IDEA Code Author Lenses & Always-On Inline Blame**: Show IntelliJ IDEA-style author declarations above methods, functions, classes, and structs (`ideaGit.codeAuthorLens`) and always-on current-line end-of-line Blame summaries (`ideaGit.inlineCurrentLineBlame`).
 - **Zero-Shift IDEA Blame Gutter & Direct Full-Log Jump**: Clicking a left `YYYY/MM/DD Author` row jumps directly to that commit in the continuous Git Log with complete surrounding commits and graph context (never polluting the search box) and highlights the modified file; fixes vertical code baseline alignment, adds soft-green full-row hover highlight, adjusts CJK-aware gutter width, and removes intrusive markdown hover cards.
