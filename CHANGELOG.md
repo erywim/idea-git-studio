@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.6
+
+- Rename Marketplace display name to **IDEA Git Studio**.
+
 ## 1.0.5
 
 - **Branches & Log Filtering**: Auto-filter the Git Log when selecting a branch in the Branches pane with bi-directional highlight sync, add one-click clear (`×`) buttons on active Branch/User/Date/Path filter chips, add live author search inside the User filter, and disambiguate branch names that collide with workspace directories via `--`.
