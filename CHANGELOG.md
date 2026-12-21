@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.7
+
+- **Standalone Push Panel**: Add a dedicated full-size Push editor panel (`PushPanelManager`) with multi-remote switching, commit list, changed files tree, Diff preview, and live push output.
+- **Live Streaming Git Console & Instant Cancel**: Stream real-time `git` and `pre-push` hook output into the Console tab with ANSI sanitization and progress overwrite handling, and allow immediate cancellation that terminates both `git` and its hook subprocess tree.
+- **macOS Native-Tab Worktree Opening**: Add `ideaGit.worktreeOpenMode` (`auto` / `nativeTab` / `newWindow`) to automatically open Worktrees as native merged tabs when `window.nativeTabs` is enabled on macOS while focusing already-open windows cleanly.
+- **Repository Links**: Sync Marketplace repository, homepage, and issues URLs to `erywim/idea-git-studio`.
+
 ## 1.0.6
 
 - Rename Marketplace display name to **IDEA Git Studio**.
