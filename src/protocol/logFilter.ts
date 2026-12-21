@@ -131,3 +131,28 @@ export function selectVisibleContainedBranches(
     hiddenCount: refs.length - visible.length,
   };
 }
+
+/**
+ * Determines whether Commit Details (containing branches, tags, changed files, refs)
+ * must be reloaded after a `logLoaded` event.
+ * - On any full refresh (`append === false`), always reload when a commit is selected
+ *   even if the selected hash did not change (e.g. after merging another branch into
+ *   current branch, pushing, tagging, or renaming branches, `containedInBranches` changes!).
+ * - On pagination (`append === true`), only reload if selection actually changed.
+ */
+export function shouldReloadCommitDetailsOnLogLoaded(
+  prevSelectedHashes: readonly string[],
+  nextSelectedHashes: readonly string[],
+  append: boolean
+): boolean {
+  if (nextSelectedHashes.length === 0) {
+    return false;
+  }
+  if (!append) {
+    return true;
+  }
+  if (prevSelectedHashes.length !== nextSelectedHashes.length) {
+    return true;
+  }
+  return nextSelectedHashes.some((h, idx) => h !== prevSelectedHashes[idx]);
+}

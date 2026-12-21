@@ -9,6 +9,8 @@ export interface DiscoveredRepo {
   id: string;
   name: string;
   rootPath: string;
+  gitDir: string;
+  gitCommonDir: string;
 }
 
 export class RepoManager implements vscode.Disposable {
@@ -40,10 +42,32 @@ export class RepoManager implements vscode.Disposable {
         return;
       }
       seenRoots.add(root);
+
+      const [gitDirRes, commonDirRes] = await Promise.all([
+        this.cli.exec(['rev-parse', '--git-dir'], {
+          cwd: root,
+          silent: true,
+          allowNonZero: true,
+        }),
+        this.cli.exec(['rev-parse', '--git-common-dir'], {
+          cwd: root,
+          silent: true,
+          allowNonZero: true,
+        }),
+      ]);
+      const rawGitDir = gitDirRes.exitCode === 0 ? gitDirRes.stdout.trim() : '.git';
+      const rawCommonDir = commonDirRes.exitCode === 0 ? commonDirRes.stdout.trim() : rawGitDir;
+      const gitDir = path.isAbsolute(rawGitDir) ? path.resolve(rawGitDir) : path.resolve(root, rawGitDir);
+      const gitCommonDir = path.isAbsolute(rawCommonDir)
+        ? path.resolve(rawCommonDir)
+        : path.resolve(root, rawCommonDir);
+
       discovered.push({
         id: root,
         name: path.basename(root) || root,
         rootPath: root,
+        gitDir,
+        gitCommonDir,
       });
     };
 
@@ -143,16 +167,25 @@ export class RepoManager implements vscode.Disposable {
     this.disposeWatchers();
 
     for (const repo of this.repos) {
-      const gitPattern = new vscode.RelativePattern(
-        path.join(repo.rootPath, '.git'),
+      const watchDir = (dirPath: string, glob: string) => {
+        const pattern = new vscode.RelativePattern(vscode.Uri.file(dirPath), glob);
+        const watcher = vscode.workspace.createFileSystemWatcher(pattern);
+        const notify = (reason: string) => this.scheduleChange(repo.id, reason);
+        watcher.onDidChange(() => notify('git-change'));
+        watcher.onDidCreate(() => notify('git-create'));
+        watcher.onDidDelete(() => notify('git-delete'));
+        this.watchers.push(watcher);
+      };
+
+      // In linked worktrees, `<root>/.git` is a file pointing to `<common>/.git/worktrees/<name>`,
+      // while branch refs live in `<common>/.git/refs/**` and `packed-refs`. Watch both!
+      watchDir(
+        repo.gitDir,
         '{HEAD,index,FETCH_HEAD,MERGE_HEAD,REBASE_HEAD,CHERRY_PICK_HEAD,REVERT_HEAD,packed-refs,refs/**,logs/HEAD}'
       );
-      const watcher = vscode.workspace.createFileSystemWatcher(gitPattern);
-      const notify = (reason: string) => this.scheduleChange(repo.id, reason);
-      watcher.onDidChange(() => notify('git-change'));
-      watcher.onDidCreate(() => notify('git-create'));
-      watcher.onDidDelete(() => notify('git-delete'));
-      this.watchers.push(watcher);
+      if (repo.gitCommonDir !== repo.gitDir) {
+        watchDir(repo.gitCommonDir, '{packed-refs,refs/**,worktrees/*/HEAD}');
+      }
     }
   }
 

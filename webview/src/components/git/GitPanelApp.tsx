@@ -26,6 +26,7 @@ import {
   didBranchFilterChange,
   pruneStaleBranchFilter,
   resolveSelectedBranchForFilter,
+  shouldReloadCommitDetailsOnLogLoaded,
 } from '@protocol/logFilter';
 import { getVsCodeApi } from '../../vscodeApi';
 import { ContextMenu, type ContextMenuEntry, type ContextMenuState } from '../common/ContextMenu';
@@ -272,7 +273,7 @@ export const GitPanelApp: React.FC = () => {
             const cur = prev[msg.tabId] ?? emptyTabData();
             const stillSelected = cur.selectedHashes.filter((h) => msg.rows.some((r) => r.hash === h));
             const nextSelected = stillSelected.length > 0 ? stillSelected : msg.rows[0] ? [msg.rows[0].hash] : [];
-            if (nextSelected.length > 0 && nextSelected[0] !== cur.selectedHashes[0]) {
+            if (shouldReloadCommitDetailsOnLogLoaded(cur.selectedHashes, nextSelected, Boolean(msg.append))) {
               post({ type: 'loadCommitDetails', tabId: msg.tabId, hashes: nextSelected });
             }
             return {
@@ -283,6 +284,9 @@ export const GitPanelApp: React.FC = () => {
                 hasMore: msg.hasMore,
                 loading: false,
                 selectedHashes: nextSelected,
+                ...(nextSelected.length === 0
+                  ? { details: null, selectedFile: null, embeddedDiff: null }
+                  : {}),
               },
             };
           });
@@ -290,14 +294,21 @@ export const GitPanelApp: React.FC = () => {
         case 'commitDetailsLoaded':
           setLogDataMap((prev) => {
             const cur = prev[msg.tabId] ?? emptyTabData();
-            const firstFile = msg.details?.files[0] ?? null;
+            const samePrimaryCommit =
+              Boolean(cur.details?.commit.hash) &&
+              cur.details?.commit.hash === msg.details?.commit.hash;
+            const preservedFile =
+              samePrimaryCommit && cur.selectedFile
+                ? (msg.details?.files.find((f) => f.path === cur.selectedFile?.path) ?? null)
+                : null;
+            const nextSelectedFile = preservedFile ?? msg.details?.files[0] ?? null;
             return {
               ...prev,
               [msg.tabId]: {
                 ...cur,
                 details: msg.details,
-                selectedFile: firstFile,
-                embeddedDiff: null,
+                selectedFile: nextSelectedFile,
+                embeddedDiff: preservedFile ? cur.embeddedDiff : null,
               },
             };
           });
@@ -685,6 +696,13 @@ export const GitPanelApp: React.FC = () => {
                   setActiveTabId(tab.id);
                   if (tab.kind === 'log') {
                     setSelectedBranch(resolveSelectedBranchForFilter(tab.filter, branches));
+                    const existingCount = logDataMap[tab.id]?.rows.length ?? 0;
+                    post({
+                      type: 'loadLog',
+                      tabId: tab.id,
+                      filter: tab.filter,
+                      limit: Math.max(500, existingCount),
+                    });
                   } else if (tab.kind === 'worktrees') {
                     setWorktreesLoading(true);
                     post({ type: 'loadWorktrees' });

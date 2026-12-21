@@ -9,6 +9,7 @@ import {
   pruneStaleBranchFilter,
   resolveSelectedBranchForFilter,
   selectVisibleContainedBranches,
+  shouldReloadCommitDetailsOnLogLoaded,
 } from '../../src/protocol/logFilter';
 import {
   computeEditorLineHeight,
@@ -425,5 +426,17 @@ describe('logFilter helpers (auto-filter, clear chip, stale branch pruning)', ()
     const fewLocals = selectVisibleContainedBranches([...locals.slice(0, 3), ...remotes], false, 12);
     assert.equal(fewLocals.visible.length, 12);
     assert.equal(fewLocals.hiddenCount, 0);
+  });
+
+  it('reloads commit details on full log refresh even when selected commit hash stays the same', () => {
+    // Regression: after merging a branch into current branch, the selected commit stays in the log
+    // with the same hash, but its `containedInBranches` now includes the current branch!
+    assert.equal(shouldReloadCommitDetailsOnLogLoaded(['096ff369'], ['096ff369'], false), true);
+    assert.equal(shouldReloadCommitDetailsOnLogLoaded(['096ff369'], ['newhead1'], false), true);
+    assert.equal(shouldReloadCommitDetailsOnLogLoaded(['096ff369'], [], false), false);
+
+    // Pagination (`append: true`) should NOT redundantly reload when selection didn't change
+    assert.equal(shouldReloadCommitDetailsOnLogLoaded(['096ff369'], ['096ff369'], true), false);
+    assert.equal(shouldReloadCommitDetailsOnLogLoaded([], ['096ff369'], true), true);
   });
 });

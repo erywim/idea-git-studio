@@ -215,14 +215,15 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
       repo: snap.repo,
     });
 
-    await this.pushLog(tabId, filter, limit, false);
+    await this.pushLog(tabId, filter, limit, false, snap);
   }
 
   private async pushLog(
     tabId: string,
     filter: LogFilter,
     limit: number,
-    append: boolean
+    append: boolean,
+    preloadedSnap?: Awaited<ReturnType<RepoManager['loadSnapshot']>>
   ): Promise<void> {
     const activeRepo = this.repoManager.getActiveRepo();
     if (!activeRepo) {
@@ -234,11 +235,13 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
 
     this.post({ type: 'loading', tabId, busy: true });
     try {
-      const snap = await this.repoManager.loadSnapshot(
-        activeRepo.id,
-        this.stateService.getFavorites(activeRepo.id),
-        this.stateService.getRecentBranches(activeRepo.id)
-      );
+      const snap =
+        preloadedSnap ??
+        (await this.repoManager.loadSnapshot(
+          activeRepo.id,
+          this.stateService.getFavorites(activeRepo.id),
+          this.stateService.getRecentBranches(activeRepo.id)
+        ));
       if (!snap) {
         return;
       }
