@@ -8,6 +8,7 @@ interface VirtualListProps<T> {
   footer?: React.ReactNode;
   className?: string;
   scrollToIndex?: number;
+  scrollToken?: number;
   onKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
 }
 
@@ -19,6 +20,7 @@ export function VirtualList<T>({
   footer,
   className,
   scrollToIndex,
+  scrollToken,
   onKeyDown,
 }: VirtualListProps<T>): React.ReactElement {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -45,9 +47,11 @@ export function VirtualList<T>({
     const top = scrollToIndex * rowHeight;
     const bottom = top + rowHeight;
     if (top < el.scrollTop || bottom > el.scrollTop + el.clientHeight) {
-      el.scrollTop = Math.max(0, top - Math.floor(el.clientHeight / 3));
+      const nextTop = Math.max(0, top - Math.floor(el.clientHeight / 3));
+      el.scrollTop = nextTop;
+      setScrollTop(el.scrollTop);
     }
-  }, [scrollToIndex, rowHeight]);
+  }, [scrollToIndex, scrollToken, rowHeight]);
 
   const totalHeight = items.length * rowHeight;
   const startIndex = Math.max(0, Math.floor(scrollTop / rowHeight) - overscan);

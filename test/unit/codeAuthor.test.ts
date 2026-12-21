@@ -134,7 +134,7 @@ describe('codeAuthor attribution & fallback symbol extractor', () => {
     assert.equal(truncateByDisplayWidth('一个非常长的中文名字', 10), '一个非常长…');
     assert.equal(getDisplayWidth('yuhang'), 6);
     assert.equal(getDisplayWidth('李国鑫'), 6);
-    assert.equal(computeBlameGutterWidthPx(['yuhang', '李国鑫']), 120);
-    assert.equal(computeBlameGutterWidthPx(['veryLongAuthorName']), 144);
+    assert.equal(computeBlameGutterWidthPx(['yuhang', '李国鑫']), 129);
+    assert.equal(computeBlameGutterWidthPx(['veryLongAuthorName']), 154);
   });
 });

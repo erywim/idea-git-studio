@@ -13,6 +13,7 @@ interface CommitTableProps {
   loading: boolean;
   preferences: UiPreferences;
   scrollToIndex?: number;
+  scrollToken?: number;
   onSelectHashes: (hashes: string[]) => void;
   onLoadMore: () => void;
   onCommitContextMenu: (e: React.MouseEvent, row: LogRow, activeHashes: string[]) => void;
@@ -110,6 +111,7 @@ export const CommitTable: React.FC<CommitTableProps> = ({
   loading,
   preferences,
   scrollToIndex,
+  scrollToken,
   onSelectHashes,
   onLoadMore,
   onCommitContextMenu,
@@ -257,6 +259,7 @@ export const CommitTable: React.FC<CommitTableProps> = ({
         items={rows}
         rowHeight={ROW_HEIGHT}
         scrollToIndex={scrollToIndex}
+        scrollToken={scrollToken}
         onKeyDown={handleKeyDown}
         footer={
           hasMore ? (

@@ -3,7 +3,7 @@ import path from 'node:path';
 import * as vscode from 'vscode';
 import { getGitErrorMessage, GitCli, isGitCommandCancelledError, isMergeConflictError } from '../git/cli';
 import { loadCommitDetails, loadFileDiff, loadRefRangeFiles } from '../git/details';
-import { loadCommitLog, loadDistinctAuthors, loadFileHistory } from '../git/log';
+import { findCommitIndexInLog, loadCommitLog, loadDistinctAuthors, loadFileHistory } from '../git/log';
 import { GitOperations, suggestWorktreePath, type OperationCallbacks } from '../git/operations';
 import { loadEnrichedWorktrees } from '../git/refs';
 import { buildRemoteLink } from '../git/remoteUrl';
@@ -130,7 +130,48 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
       }
     }
     await this.reveal(preserveFocus);
-    this.sendOrQueue({ type: 'focusCommit', hash, filePath });
+
+    const repo = this.repoManager.getActiveRepo();
+    let resetFilter = false;
+
+    if (repo) {
+      // Locate the commit's exact depth in the full log (NEVER filtering by hash in the search box!)
+      // so surrounding commits and graph context remain intact, just like IntelliJ IDEA.
+      const currentQuery = this.currentFilter.query.trim();
+      const currentIsHashOnly =
+        /^[0-9a-f]{4,40}$/i.test(currentQuery) && !this.currentFilter.isRegex;
+      let targetFilter = currentIsHashOnly ? { ...DEFAULT_LOG_FILTER } : this.currentFilter;
+      if (currentIsHashOnly) {
+        resetFilter = true;
+      }
+
+      let idx = await findCommitIndexInLog(this.cli, repo.rootPath, targetFilter, hash);
+
+      if (idx < 0 && !resetFilter) {
+        const unfiltered = { ...DEFAULT_LOG_FILTER };
+        const unfilteredIdx = await findCommitIndexInLog(this.cli, repo.rootPath, unfiltered, hash);
+        if (unfilteredIdx >= 0) {
+          targetFilter = unfiltered;
+          idx = unfilteredIdx;
+          resetFilter = true;
+        }
+      }
+
+      if (idx >= 0) {
+        const neededLimit = Math.min(25000, Math.max(this.currentLimit, idx + 100));
+        if (this.isReady) {
+          if (resetFilter || neededLimit > this.currentLimit || this.activeTabId !== 'log-1') {
+            await this.pushLog('log-1', targetFilter, neededLimit, false);
+          }
+        } else {
+          this.activeTabId = 'log-1';
+          this.currentFilter = targetFilter;
+          this.currentLimit = neededLimit;
+        }
+      }
+    }
+
+    this.sendOrQueue({ type: 'focusCommit', hash, filePath, resetFilter });
   }
 
   async openPushDialog(override?: { remoteName?: string; remoteBranch?: string }): Promise<void> {

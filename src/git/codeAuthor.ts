@@ -230,9 +230,9 @@ export function computeBlameGutterWidthPx(authors: readonly string[], maxAuthorC
       longest = w;
     }
   }
-  // 64px (`YYYY/MM/DD`) + 5px gap + author width (~6.4px/col at 12px UI font) + 12px horizontal padding
-  const rawPx = Math.ceil(64 + 5 + longest * 6.4 + 12);
-  return Math.min(144, Math.max(106, rawPx));
+  // 68px (`YYYY/MM/DD`) + 6px gap + author width (~6.8px/col at 12px UI font) + 14px padding/border
+  const rawPx = Math.ceil(68 + 6 + longest * 6.8 + 14);
+  return Math.min(154, Math.max(112, rawPx));
 }
 
 /**

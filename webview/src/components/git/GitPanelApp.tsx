@@ -104,6 +104,7 @@ interface LogTabData {
   selectedFile: ChangedFile | null;
   embeddedDiff: DiffFilePayload | null;
   scrollToIndex?: number;
+  scrollToken?: number;
 }
 
 const emptyTabData = (): LogTabData => ({
@@ -171,9 +172,10 @@ export const GitPanelApp: React.FC = () => {
   const pendingFocusRef = useRef<{
     hash: string;
     filePath?: string;
-    stage: 'initial' | 'unfiltered' | 'hash-query';
+    triedUnfiltered?: boolean;
   } | null>(null);
   const pendingHighlightFileRef = useRef<{ hash: string; filePath: string } | null>(null);
+  const scrollTokenSeqRef = useRef(0);
 
   const showToast = useCallback((level: 'info' | 'warning' | 'error', message: string) => {
     setToast({ level, message });
@@ -282,6 +284,7 @@ export const GitPanelApp: React.FC = () => {
             const cur = prev[msg.tabId] ?? emptyTabData();
             let nextSelected: string[];
             let nextScrollToIndex = cur.scrollToIndex;
+            let nextScrollToken = cur.scrollToken;
 
             const pending = msg.tabId === 'log-1' ? pendingFocusRef.current : null;
             if (pending) {
@@ -296,6 +299,7 @@ export const GitPanelApp: React.FC = () => {
                   : null;
                 nextSelected = [targetHash];
                 nextScrollToIndex = foundIdx;
+                nextScrollToken = ++scrollTokenSeqRef.current;
                 post({ type: 'loadCommitDetails', tabId: msg.tabId, hashes: [targetHash] });
               } else {
                 const stillSelected = cur.selectedHashes.filter((h) =>
@@ -303,26 +307,19 @@ export const GitPanelApp: React.FC = () => {
                 );
                 nextSelected =
                   stillSelected.length > 0 ? stillSelected : msg.rows[0] ? [msg.rows[0].hash] : [];
-                if (pending.stage === 'initial') {
-                  pendingFocusRef.current = { ...pending, stage: 'unfiltered' };
+                if (!pending.triedUnfiltered) {
+                  // Clear filters & expand depth without ever polluting the search box
+                  pendingFocusRef.current = { ...pending, triedUnfiltered: true };
                   const cleanFilter = { ...DEFAULT_LOG_FILTER };
                   setSelectedBranch(null);
                   setTabs((tPrev) =>
                     tPrev.map((t) =>
-                      t.id === 'log-1' && t.kind === 'log' ? { ...t, filter: cleanFilter } : t
+                      t.id === 'log-1' && t.kind === 'log'
+                        ? { ...t, filter: cleanFilter, limit: Math.max(t.limit, 5000) }
+                        : t
                     )
                   );
-                  post({ type: 'loadLog', tabId: 'log-1', filter: cleanFilter, limit: 1000 });
-                } else if (pending.stage === 'unfiltered') {
-                  pendingFocusRef.current = { ...pending, stage: 'hash-query' };
-                  const hashFilter = { ...DEFAULT_LOG_FILTER, query: pending.hash.slice(0, 12) };
-                  setSelectedBranch(null);
-                  setTabs((tPrev) =>
-                    tPrev.map((t) =>
-                      t.id === 'log-1' && t.kind === 'log' ? { ...t, filter: hashFilter } : t
-                    )
-                  );
-                  post({ type: 'loadLog', tabId: 'log-1', filter: hashFilter, limit: 50 });
+                  post({ type: 'loadLog', tabId: 'log-1', filter: cleanFilter, limit: 5000 });
                 } else {
                   pendingFocusRef.current = null;
                 }
@@ -353,6 +350,7 @@ export const GitPanelApp: React.FC = () => {
                 loading: false,
                 selectedHashes: nextSelected,
                 scrollToIndex: nextScrollToIndex,
+                scrollToken: nextScrollToken,
                 ...(nextSelected.length === 0
                   ? { details: null, selectedFile: null, embeddedDiff: null }
                   : {}),
@@ -455,6 +453,15 @@ export const GitPanelApp: React.FC = () => {
           break;
         case 'focusCommit': {
           setActiveTabId('log-1');
+          if (msg.resetFilter) {
+            const cleanFilter = { ...DEFAULT_LOG_FILTER };
+            setSelectedBranch(null);
+            setTabs((tPrev) =>
+              tPrev.map((t) =>
+                t.id === 'log-1' && t.kind === 'log' ? { ...t, filter: cleanFilter } : t
+              )
+            );
+          }
           setLogDataMap((prev) => {
             const cur = prev['log-1'] ?? emptyTabData();
             const idx = cur.rows.findIndex((r) => r.hash === msg.hash || r.hash.startsWith(msg.hash));
@@ -467,32 +474,21 @@ export const GitPanelApp: React.FC = () => {
               post({ type: 'loadCommitDetails', tabId: 'log-1', hashes: [target] });
               return {
                 ...prev,
-                'log-1': { ...cur, selectedHashes: [target], scrollToIndex: idx },
+                'log-1': {
+                  ...cur,
+                  selectedHashes: [target],
+                  scrollToIndex: idx,
+                  scrollToken: ++scrollTokenSeqRef.current,
+                },
               };
             }
 
-            // Commit is not in currently loaded rows (e.g. filtered out, older than 500, or panel still booting)
-            if (cur.rows.length > 0) {
-              pendingFocusRef.current = {
-                hash: msg.hash,
-                filePath: msg.filePath,
-                stage: 'unfiltered',
-              };
-              const cleanFilter = { ...DEFAULT_LOG_FILTER };
-              setSelectedBranch(null);
-              setTabs((tPrev) =>
-                tPrev.map((t) =>
-                  t.id === 'log-1' && t.kind === 'log' ? { ...t, filter: cleanFilter } : t
-                )
-              );
-              post({ type: 'loadLog', tabId: 'log-1', filter: cleanFilter, limit: 1000 });
-            } else {
-              pendingFocusRef.current = {
-                hash: msg.hash,
-                filePath: msg.filePath,
-                stage: 'initial',
-              };
-            }
+            // Panel was still booting or deeper commits are arriving; catch it on next `logLoaded`
+            pendingFocusRef.current = {
+              hash: msg.hash,
+              filePath: msg.filePath,
+              triedUnfiltered: Boolean(msg.resetFilter),
+            };
             return prev;
           });
           break;
@@ -1196,7 +1192,7 @@ export const GitPanelApp: React.FC = () => {
                           type: 'refresh',
                           tabId: activeTab.id,
                           filter: activeTab.filter,
-                          limit: activeTab.limit,
+                          limit: Math.max(activeTab.limit, tabData.rows.length),
                         })
                       }
                       onCherryPick={() =>
@@ -1213,6 +1209,7 @@ export const GitPanelApp: React.FC = () => {
                       loading={tabData.loading}
                       preferences={prefs}
                       scrollToIndex={tabData.scrollToIndex}
+                      scrollToken={tabData.scrollToken}
                       onSelectHashes={(hashes) => {
                         setLogDataMap((prev) => ({
                           ...prev,
@@ -1225,7 +1222,10 @@ export const GitPanelApp: React.FC = () => {
                         post({ type: 'loadCommitDetails', tabId: activeTab.id, hashes });
                       }}
                       onLoadMore={() => {
-                        const nextLimit = Math.min(10000, activeTab.limit + 500);
+                        const nextLimit = Math.min(
+                          25000,
+                          Math.max(activeTab.limit, tabData.rows.length) + 500
+                        );
                         setTabs((prev) =>
                           prev.map((t) => (t.id === activeTab.id && t.kind === 'log' ? { ...t, limit: nextLimit } : t))
                         );

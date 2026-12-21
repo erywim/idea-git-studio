@@ -36,7 +36,7 @@ const LIGHT_HEAT_COLORS = [
 ];
 
 const GUTTER_BASE_CSS =
-  'none; display: inline-flex; align-items: center; height: 100%; font-size: 12px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif; font-variant-numeric: tabular-nums; padding: 0 7px 0 5px; box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; border-right: 1px solid rgba(128, 128, 128, 0.22);';
+  'none; display: inline-block; vertical-align: top; height: 100%; line-height: inherit; font-size: 12px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif; font-variant-numeric: tabular-nums; padding: 0 7px 0 5px; box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; border-right: 1px solid rgba(128, 128, 128, 0.22);';
 
 const INLINE_EOL_CSS =
   'none; font-size: 12.5px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;';

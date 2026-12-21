@@ -275,6 +275,37 @@ export function decorateLogRows(
   });
 }
 
+export async function findCommitIndexInLog(
+  cli: GitCli,
+  repoRoot: string,
+  filter: LogFilter,
+  targetHash: string,
+  maxScan = 25000
+): Promise<number> {
+  const cleanTarget = targetHash.trim().toLowerCase();
+  if (!cleanTarget) {
+    return -1;
+  }
+  const args = buildLogArgs(filter, maxScan - 1);
+  // Swap format to hash-only (`%H`) for ultra-fast scan (~15-30ms for thousands of commits)
+  const fmtIdx = args.findIndex((a) => a.startsWith('--format='));
+  if (fmtIdx >= 0) {
+    args[fmtIdx] = '--format=%H';
+  }
+  const res = await cli.exec(args, { cwd: repoRoot, silent: true, allowNonZero: true });
+  if (res.exitCode !== 0 || !res.stdout) {
+    return -1;
+  }
+  const lines = res.stdout.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const h = lines[i].trim().toLowerCase();
+    if (h && (h === cleanTarget || h.startsWith(cleanTarget))) {
+      return i;
+    }
+  }
+  return -1;
+}
+
 export async function loadCommitLog(
   cli: GitCli,
   repoRoot: string,
@@ -288,7 +319,7 @@ export async function loadCommitLog(
     currentUserName?: string;
   }
 ): Promise<{ rows: LogRow[]; hasMore: boolean }> {
-  const cappedLimit = Math.min(Math.max(limit, 50), 10000);
+  const cappedLimit = Math.min(Math.max(limit, 50), 25000);
   const query = filter.query.trim();
   const isLikelyHash = /^[0-9a-f]{4,40}$/i.test(query) && !filter.isRegex;
 

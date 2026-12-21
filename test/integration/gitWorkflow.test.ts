@@ -6,7 +6,7 @@ import { after, before, describe, it } from 'node:test';
 import { runGitBlame } from '../../src/git/blame';
 import { GitCli } from '../../src/git/cli';
 import { loadCommitDetails, loadFileDiff, loadThreeWayMergeFile } from '../../src/git/details';
-import { loadCommitLog, loadFileHistory } from '../../src/git/log';
+import { findCommitIndexInLog, loadCommitLog, loadFileHistory } from '../../src/git/log';
 import { GitOperations } from '../../src/git/operations';
 import { loadEnrichedWorktrees, loadRefsSnapshot } from '../../src/git/refs';
 import { loadShelves, loadStashes, loadWorkingTreeStatus } from '../../src/git/status';
@@ -294,5 +294,34 @@ describe('Real Git Repository Integration Workflows', () => {
       snapAfter.branches.find((b) => b.type === 'local' && b.name === 'feature/real-wt')?.worktreePath,
       undefined
     );
+  });
+
+  it('locates historical commits by exact index in full log without hash-query filtering', async () => {
+    const fullLog = await loadCommitLog(cli, repoRoot, DEFAULT_LOG_FILTER, 50, {
+      headHash: '',
+      remoteNames: new Set(),
+      locale: 'zh-CN',
+    });
+    assert.ok(fullLog.rows.length >= 3);
+    const rootCommit = fullLog.rows[fullLog.rows.length - 1];
+
+    const fullIdx = await findCommitIndexInLog(cli, repoRoot, DEFAULT_LOG_FILTER, rootCommit.hash);
+    assert.equal(fullIdx, fullLog.rows.length - 1);
+
+    const shortIdx = await findCommitIndexInLog(
+      cli,
+      repoRoot,
+      DEFAULT_LOG_FILTER,
+      rootCommit.hash.slice(0, 10)
+    );
+    assert.equal(shortIdx, fullIdx);
+
+    const excludedIdx = await findCommitIndexInLog(
+      cli,
+      repoRoot,
+      { ...DEFAULT_LOG_FILTER, query: 'definitely-no-commit-matches-this-xyz' },
+      rootCommit.hash
+    );
+    assert.equal(excludedIdx, -1);
   });
 });
