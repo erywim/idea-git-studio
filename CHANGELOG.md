@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **IDEA Code Author Lenses & Always-On Inline Blame**: Show IntelliJ IDEA-style author declarations above methods, functions, classes, and structs (`ideaGit.codeAuthorLens`) and always-on current-line end-of-line Blame summaries (`ideaGit.inlineCurrentLineBlame`).
+- **Zero-Shift IDEA Blame Gutter & Direct Full-Log Jump**: Clicking a left `YYYY/MM/DD Author` row jumps directly to that commit in the continuous Git Log with complete surrounding commits and graph context (never polluting the search box) and highlights the modified file; fixes vertical code baseline alignment, adds soft-green full-row hover highlight, adjusts CJK-aware gutter width, and removes intrusive markdown hover cards.
+- **Documentation & Demo GIFs**: Refresh `git-log.gif` and `commit-panel.gif` to match the latest UI, add new `push-panel.gif` and `blame-author.gif` demos, and bring both Chinese and English READMEs up to date.
+
 ## 1.0.8
 
 - **Delete Matching Remote Branch**: Add an option when deleting a local branch to also delete its matching remote tracking branch in one step.
