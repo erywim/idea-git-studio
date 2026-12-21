@@ -417,6 +417,16 @@
           "type": "boolean",
           "default": true,
           "description": "点击左侧 IDEA Git 活动栏图标时自动弹出底部 Git 操作台。"
+        },
+        "ideaGit.worktreeOpenMode": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "nativeTab",
+            "newWindow"
+          ],
+          "default": "auto",
+          "description": "打开 Worktree 时的窗口方式：auto（macOS 检测到开启 window.nativeTabs 合并窗口时自动追加到标签栏末尾，否则新建独立窗口）、nativeTab（总是追加为新窗口标签页）、newWindow（总是新建独立窗口）。"
         }
       }
     }

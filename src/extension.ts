@@ -1,6 +1,6 @@
 import path from 'node:path';
 import * as vscode from 'vscode';
-import { getGitErrorMessage, GitCli, isMergeConflictError } from './git/cli';
+import { getGitErrorMessage, GitCli, isGitCommandCancelledError, isMergeConflictError } from './git/cli';
 import { GitOperations, type OperationCallbacks } from './git/operations';
 import { buildRemoteLink } from './git/remoteUrl';
 import { RepoManager } from './git/repoManager';
@@ -9,11 +9,15 @@ import { BranchPopupService } from './services/branchPopup';
 import { buildEditorThemeSnapshot } from './services/editorTheme';
 import { promptUpdateStrategy } from './services/pullPrompt';
 import { WorkspaceStateService } from './services/workspaceState';
+import { WorktreeWindowOpener } from './services/worktreeOpener';
 import { CommitViewProvider } from './views/commitViewProvider';
 import { DiffPanelManager } from './views/diffPanelManager';
 import { GitPanelProvider } from './views/gitPanelProvider';
 import { MergePanelManager } from './views/mergePanelManager';
+import { PushPanelManager } from './views/pushPanelManager';
 import { REVISION_SCHEME, RevisionContentProvider } from './views/revisionContentProvider';
+
+let activeWorktreeOpener: WorktreeWindowOpener | undefined;
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
   const output = vscode.window.createOutputChannel('IDEA Git');
@@ -21,12 +25,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const ops = new GitOperations(cli);
   const stateService = new WorkspaceStateService(context.workspaceState);
   const repoManager = new RepoManager(cli);
+  const worktreeOpener = new WorktreeWindowOpener(context.globalState);
+  activeWorktreeOpener = worktreeOpener;
 
-  // Mirror Git console commands to OutputChannel as well
-  const unsubLog = cli.onConsoleEntry((entry) => {
-    output.appendLine(`[${entry.repoName}] $ ${entry.command} (${entry.durationMs}ms, exit=${entry.exitCode})`);
-    if (entry.stderr) {
-      output.appendLine(entry.stderr);
+  // Mirror live Git console command output to OutputChannel in real time
+  const unsubLog = cli.onOutputChunk((chunk) => {
+    if (chunk.stream === 'lifecycle') {
+      output.appendLine(chunk.text);
+    } else {
+      output.append(chunk.text);
     }
   });
 
@@ -205,6 +212,16 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }
   );
 
+  const pushPanelManager = new PushPanelManager(
+    context.extensionUri,
+    cli,
+    ops,
+    repoManager,
+    stateService,
+    diffManager,
+    refreshAllViews
+  );
+
   gitPanelProvider = new GitPanelProvider(
     context.extensionUri,
     cli,
@@ -217,6 +234,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     {
       onMutated: refreshAllViews,
       onUndoCommitPrefill: (message) => commitViewProvider.prefillCommitMessage(message),
+      onOpenPushDialog: (override) => pushPanelManager.open(override),
+      openWorktreeFolder: (worktreePath) => worktreeOpener.open(worktreePath),
       buildOpCallbacks,
       restorePendingOpStashes,
     }
@@ -248,8 +267,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       })();
     },
     onOpenPushDialog: () => {
-      void gitPanelProvider.openPushDialog();
+      void pushPanelManager.open();
     },
+    openWorktreeFolder: (worktreePath) => worktreeOpener.open(worktreePath),
     buildOpCallbacks,
   });
 
@@ -272,9 +292,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   context.subscriptions.push(
     output,
     { dispose: unsubLog },
+    { dispose: () => cli.killAllRunning() },
+    worktreeOpener,
     repoManager,
     diffManager,
     mergeManager,
+    pushPanelManager,
     blameController,
     branchPopup,
     gitPanelProvider,
@@ -312,15 +335,27 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       if (!repo) {
         return;
       }
+      const abortController = new AbortController();
       try {
         await vscode.window.withProgress(
-          { location: vscode.ProgressLocation.Notification, title: '正在提取所有远程...' },
-          () => ops.fetchAll(repo.rootPath)
+          {
+            location: vscode.ProgressLocation.Notification,
+            title: '正在提取所有远程...',
+            cancellable: true,
+          },
+          (_progress, token) => {
+            token.onCancellationRequested(() => abortController.abort());
+            return ops.fetchAll(repo.rootPath, { signal: abortController.signal });
+          }
         );
         await refreshAllViews();
         vscode.window.showInformationMessage('已提取所有远程。');
       } catch (err) {
-        vscode.window.showErrorMessage(`提取失败：${getGitErrorMessage(err)}`);
+        if (isGitCommandCancelledError(err)) {
+          vscode.window.showInformationMessage('已中止提取远程操作。');
+        } else {
+          vscode.window.showErrorMessage(`提取失败：${getGitErrorMessage(err)}`);
+        }
       }
     }),
     vscode.commands.registerCommand('ideaGit.pull', async () => {
@@ -334,24 +369,33 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         return;
       }
       const isRebase = strategy === 'rebase';
+      const abortController = new AbortController();
       try {
         await vscode.window.withProgress(
           {
             location: vscode.ProgressLocation.Notification,
             title: isRebase ? '正在变基拉取 (Pull --rebase)...' : '正在拉取并合并 (Pull)...',
+            cancellable: true,
           },
-          () => ops.pull(repo.rootPath, isRebase, buildOpCallbacks(repo.rootPath))
+          (_progress, token) => {
+            token.onCancellationRequested(() => abortController.abort());
+            return ops.pull(repo.rootPath, isRebase, buildOpCallbacks(repo.rootPath), {
+              signal: abortController.signal,
+            });
+          }
         );
         await refreshAllViews();
         vscode.window.showInformationMessage(isRebase ? '变基拉取完成。' : '拉取合并完成。');
       } catch (err) {
-        if (!isMergeConflictError(err)) {
+        if (isGitCommandCancelledError(err)) {
+          vscode.window.showInformationMessage('已强制中止拉取操作。');
+        } else if (!isMergeConflictError(err)) {
           vscode.window.showErrorMessage(`更新失败：${getGitErrorMessage(err)}`);
         }
         await refreshAllViews();
       }
     }),
-    vscode.commands.registerCommand('ideaGit.push', () => gitPanelProvider.openPushDialog()),
+    vscode.commands.registerCommand('ideaGit.push', () => pushPanelManager.open()),
     vscode.commands.registerCommand('ideaGit.newBranch', async () => {
       const repo = repoManager.getActiveRepo();
       if (!repo) {
@@ -576,6 +620,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     const { css } = buildEditorThemeSnapshot();
     diffManager.refreshEditorTheme(css);
     mergeManager.refreshEditorTheme(css);
+    pushPanelManager.refreshEditorTheme(css);
     gitPanelProvider.refreshEditorTheme(css);
   };
 
@@ -599,4 +644,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   await branchPopup.updateStatusBar();
 }
 
-export function deactivate(): void {}
+export async function deactivate(): Promise<void> {
+  await activeWorktreeOpener?.unregisterCurrentWindow();
+  activeWorktreeOpener = undefined;
+}

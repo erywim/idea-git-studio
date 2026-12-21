@@ -43,6 +43,11 @@ export interface ResetBranchResult {
   safetyBackupHash?: string;
 }
 
+export interface GitRunControl {
+  signal?: AbortSignal;
+  onOutput?: (chunk: string, stream: 'stdout' | 'stderr') => void;
+}
+
 export interface OperationCallbacks {
   confirmUntrackedBackup?: (files: string[]) => Promise<boolean>;
   confirmStashAndRetry?: (actionLabel: string) => Promise<boolean>;
@@ -159,8 +164,12 @@ export class GitOperations {
     }
   }
 
-  async fetchAll(repoRoot: string): Promise<void> {
-    await this.cli.exec(['fetch', '--all', '--prune'], { cwd: repoRoot });
+  async fetchAll(repoRoot: string, control?: GitRunControl): Promise<void> {
+    await this.cli.exec(['fetch', '--all', '--prune', '--progress'], {
+      cwd: repoRoot,
+      signal: control?.signal,
+      onOutput: control?.onOutput,
+    });
   }
 
   /**
@@ -258,15 +267,22 @@ export class GitOperations {
   async pull(
     repoRoot: string,
     rebase = false,
-    callbacks: OperationCallbacks = {}
+    callbacks: OperationCallbacks = {},
+    control?: GitRunControl
   ): Promise<void> {
     const label = rebase ? 'Pull --rebase' : 'Pull';
-    const args = rebase ? ['pull', '--rebase'] : ['pull', '--no-rebase'];
+    const args = rebase
+      ? ['pull', '--progress', '--rebase']
+      : ['pull', '--progress', '--no-rebase'];
     await this.runWithPreservedChanges(
       repoRoot,
       label,
       async () => {
-        await this.cli.exec(args, { cwd: repoRoot });
+        await this.cli.exec(args, {
+          cwd: repoRoot,
+          signal: control?.signal,
+          onOutput: control?.onOutput,
+        });
       },
       callbacks
     );
@@ -329,7 +345,7 @@ export class GitOperations {
 
     // 1. Fetch latest remote tip into refs/remotes/<remote>/<remoteBranch>
     await this.cli.exec(
-      ['fetch', remoteName, `+refs/heads/${remoteBranch}:refs/remotes/${remoteName}/${remoteBranch}`],
+      ['fetch', '--progress', remoteName, `+refs/heads/${remoteBranch}:refs/remotes/${remoteName}/${remoteBranch}`],
       { cwd: repoRoot }
     );
 
@@ -383,7 +399,7 @@ export class GitOperations {
     const remoteName = remoteFullName.slice(0, slashIdx);
     const remoteBranch = remoteFullName.slice(slashIdx + 1);
     await this.cli.exec(
-      ['fetch', remoteName, `+refs/heads/${remoteBranch}:refs/remotes/${remoteName}/${remoteBranch}`],
+      ['fetch', '--progress', remoteName, `+refs/heads/${remoteBranch}:refs/remotes/${remoteName}/${remoteBranch}`],
       { cwd: repoRoot }
     );
   }
@@ -397,9 +413,11 @@ export class GitOperations {
       forceWithLease?: boolean;
       pushTags?: boolean;
       setUpstream?: boolean;
+      signal?: AbortSignal;
+      onOutput?: (chunk: string, stream: 'stdout' | 'stderr') => void;
     } = {}
   ): Promise<void> {
-    const args = ['push'];
+    const args = ['push', '--progress'];
     if (options.forceWithLease) {
       args.push('--force-with-lease');
     }
@@ -416,10 +434,18 @@ export class GitOperations {
         args.push(refspec);
       }
     }
-    await this.cli.exec(args, { cwd: repoRoot });
+    await this.cli.exec(args, {
+      cwd: repoRoot,
+      signal: options.signal,
+      onOutput: options.onOutput,
+    });
 
     if (options.pushTags) {
-      await this.cli.exec(['push', options.remoteName || 'origin', '--tags'], { cwd: repoRoot });
+      await this.cli.exec(['push', '--progress', options.remoteName || 'origin', '--tags'], {
+        cwd: repoRoot,
+        signal: options.signal,
+        onOutput: options.onOutput,
+      });
     }
   }
 
@@ -1202,11 +1228,20 @@ export class GitOperations {
     }
 
     const resolvedRoot = path.resolve(repoRoot);
+    const deletedRelPaths: string[] = [];
     for (const rel of diskDeletePaths) {
       const abs = path.resolve(repoRoot, rel);
       if (abs.startsWith(`${resolvedRoot}${path.sep}`)) {
         await fs.rm(abs, { recursive: true, force: true });
+        deletedRelPaths.push(rel);
       }
+    }
+    if (deletedRelPaths.length > 0) {
+      this.cli.recordSyntheticEntry(
+        repoRoot,
+        `[Clean] 移除未跟踪/新增文件 (${deletedRelPaths.length})`,
+        deletedRelPaths.join('\n')
+      );
     }
   }
 
@@ -1218,6 +1253,8 @@ export class GitOperations {
       amend: boolean;
       signOff: boolean;
       useStaging: boolean;
+      signal?: AbortSignal;
+      onOutput?: (chunk: string, stream: 'stdout' | 'stderr') => void;
     }
   ): Promise<void> {
     const cleanMsg = options.message.trim();
@@ -1234,7 +1271,11 @@ export class GitOperations {
     }
 
     if (options.useStaging) {
-      await this.cli.execWithStdin(args, cleanMsg, { cwd: repoRoot });
+      await this.cli.execWithStdin(args, cleanMsg, {
+        cwd: repoRoot,
+        signal: options.signal,
+        onOutput: options.onOutput,
+      });
       return;
     }
 
@@ -1246,7 +1287,11 @@ export class GitOperations {
       throw new Error('请至少勾选一个要提交的文件');
     }
 
-    await this.cli.execWithStdin(args, cleanMsg, { cwd: repoRoot });
+    await this.cli.execWithStdin(args, cleanMsg, {
+      cwd: repoRoot,
+      signal: options.signal,
+      onOutput: options.onOutput,
+    });
   }
 
   async applyWorkingHunkAction(
@@ -1418,6 +1463,11 @@ export class GitOperations {
     }
 
     await saveShelf(this.cli, repoRoot, name, currentBranch, [...fileMap.values()], diffRes.stdout);
+    this.cli.recordSyntheticEntry(
+      repoRoot,
+      `[Shelf] 搁置更改: ${name} (${paths.length} 个文件)`,
+      paths.join('\n')
+    );
 
     // Revert shelved paths back to clean state
     if (untrackedSelected.length > 0) {

@@ -24,6 +24,7 @@ const webviewConfig = {
     commitPanel: 'webview/src/entries/commitPanel.tsx',
     diffViewer: 'webview/src/entries/diffViewer.tsx',
     mergeEditor: 'webview/src/entries/mergeEditor.tsx',
+    pushPanel: 'webview/src/entries/pushPanel.tsx',
   },
   bundle: true,
   outdir: 'dist/webview',

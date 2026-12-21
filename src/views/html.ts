@@ -5,7 +5,7 @@ import { buildEditorThemeSnapshot } from '../services/editorTheme';
 export function buildWebviewHtml(
   webview: vscode.Webview,
   extensionUri: vscode.Uri,
-  entryName: 'gitPanel' | 'commitPanel' | 'diffViewer' | 'mergeEditor',
+  entryName: 'gitPanel' | 'commitPanel' | 'diffViewer' | 'mergeEditor' | 'pushPanel',
   title: string
 ): string {
   const nonce = crypto.randomBytes(16).toString('hex');

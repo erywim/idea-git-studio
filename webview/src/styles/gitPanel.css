@@ -730,12 +730,125 @@ body.vscode-light .ig-ref-chip-toggle:hover {
   border-bottom: 1px solid var(--ig-border-subtle);
 }
 
+.ig-console-entry.running {
+  border-left: 2px solid var(--ig-focus);
+  padding-left: 8px;
+  margin-left: -10px;
+}
+
+.ig-console-entry.cancelled {
+  border-left: 2px solid var(--ig-ref-head);
+  padding-left: 8px;
+  margin-left: -10px;
+}
+
 .ig-console-cmd {
   display: flex;
   align-items: center;
   gap: 8px;
   color: var(--ig-focus);
   font-weight: 500;
+  min-width: 0;
+}
+
+.ig-console-cmd-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ig-console-cmd-right {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ig-console-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.ig-console-status.running {
+  color: var(--ig-focus);
+}
+
+.ig-console-status.ok {
+  color: var(--ig-status-added);
+}
+
+.ig-console-status.error {
+  color: var(--ig-status-conflict);
+}
+
+.ig-console-status.cancelled {
+  color: var(--ig-ref-head);
+}
+
+.ig-console-running-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 99px;
+  background: rgba(53, 116, 240, 0.16);
+  color: var(--ig-focus);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.ig-console-running-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ig-focus);
+  box-shadow: 0 0 0 0 rgba(53, 116, 240, 0.6);
+  animation: ig-console-pulse 1.2s ease-out infinite;
+  flex-shrink: 0;
+}
+
+@keyframes ig-console-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(53, 116, 240, 0.65);
+  }
+  70% {
+    box-shadow: 0 0 0 5px rgba(53, 116, 240, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(53, 116, 240, 0);
+  }
+}
+
+.ig-console-kill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 3px;
+  border: 1px solid rgba(247, 84, 100, 0.45);
+  background: rgba(247, 84, 100, 0.16);
+  color: var(--ig-status-conflict);
+  font-size: 11px;
+  font-family: var(--ig-font-ui);
+  cursor: pointer;
+}
+
+.ig-console-kill-btn:hover {
+  background: rgba(247, 84, 100, 0.3);
+}
+
+.ig-console-waiting {
+  margin-top: 4px;
+  font-size: 11px;
+  font-style: italic;
+  color: var(--ig-fg-muted);
 }
 
 .ig-console-out {

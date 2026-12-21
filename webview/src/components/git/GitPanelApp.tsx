@@ -313,10 +313,18 @@ export const GitPanelApp: React.FC = () => {
           }
           break;
         case 'consoleEntry':
-          setConsoleEntries((prev) => [...prev.slice(-499), msg.entry]);
+          setConsoleEntries((prev) => {
+            const idx = prev.findIndex((item) => item.id === msg.entry.id);
+            if (idx >= 0) {
+              const next = prev.slice();
+              next[idx] = msg.entry;
+              return next;
+            }
+            return [...prev.slice(-499), msg.entry];
+          });
           break;
         case 'consoleCleared':
-          setConsoleEntries([]);
+          setConsoleEntries((prev) => prev.filter((item) => item.status === 'running'));
           break;
         case 'worktreesLoaded':
           setWorktrees(msg.worktrees);
@@ -691,6 +699,10 @@ export const GitPanelApp: React.FC = () => {
                 {tab.kind === 'worktrees' && linkedWorktreesCount > 0 && (
                   <span className="ig-tab-badge">{linkedWorktreesCount}</span>
                 )}
+                {tab.kind === 'console' &&
+                  consoleEntries.some((entry) => entry.status === 'running') && (
+                    <span className="ig-console-running-dot" title="有 Git 命令正在运行" />
+                  )}
                 {closable && (
                   <span
                     className="ig-tab-close"
@@ -840,6 +852,7 @@ export const GitPanelApp: React.FC = () => {
             entries={consoleEntries}
             onClear={() => post({ type: 'clearConsole' })}
             onCopy={(text, label) => post({ type: 'copyText', text, label })}
+            onKillCommand={(id) => post({ type: 'killConsoleCommand', id })}
           />
         ) : activeTab.kind === 'history' ? (
           <FileHistoryTab

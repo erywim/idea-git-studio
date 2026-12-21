@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import * as vscode from 'vscode';
-import { getGitErrorMessage, GitCli, isMergeConflictError } from '../git/cli';
+import { getGitErrorMessage, GitCli, isGitCommandCancelledError, isMergeConflictError } from '../git/cli';
 import { loadCommitDetails, loadFileDiff, loadRefRangeFiles } from '../git/details';
 import { loadCommitLog, loadDistinctAuthors, loadFileHistory } from '../git/log';
 import { GitOperations, suggestWorktreePath, type OperationCallbacks } from '../git/operations';
@@ -27,6 +27,8 @@ import { buildRevisionUri, openNativeVscodeDiff } from './revisionContentProvide
 export interface GitPanelHostHooks {
   onMutated: () => Promise<void>;
   onUndoCommitPrefill: (message: string) => void;
+  onOpenPushDialog?: (override?: { remoteName?: string; remoteBranch?: string }) => Promise<void>;
+  openWorktreeFolder?: (worktreePath: string) => Promise<'opened' | 'alreadyCurrent'>;
   buildOpCallbacks: (repoRoot: string) => OperationCallbacks;
   restorePendingOpStashes?: (
     repoId: string,
@@ -122,6 +124,10 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
   }
 
   async openPushDialog(override?: { remoteName?: string; remoteBranch?: string }): Promise<void> {
+    if (this.hooks.onOpenPushDialog) {
+      await this.hooks.onOpenPushDialog(override);
+      return;
+    }
     await this.reveal();
     const repo = this.repoManager.getActiveRepo();
     if (!repo) {
@@ -454,13 +460,28 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
           this.post({ type: 'consoleCleared' });
           break;
         }
+        case 'killConsoleCommand': {
+          const killed = this.cli.killCommand(msg.id);
+          if (killed) {
+            this.post({ type: 'toast', level: 'warning', message: '正在强制终止命令及相关 Git Hook...' });
+          }
+          break;
+        }
         case 'fetchAll': {
           if (!repo) {
             return;
           }
+          const abortController = new AbortController();
           await vscode.window.withProgress(
-            { location: vscode.ProgressLocation.Notification, title: '正在提取所有远程...' },
-            () => this.ops.fetchAll(repo.rootPath)
+            {
+              location: vscode.ProgressLocation.Notification,
+              title: '正在提取所有远程...',
+              cancellable: true,
+            },
+            (_progress, token) => {
+              token.onCancellationRequested(() => abortController.abort());
+              return this.ops.fetchAll(repo.rootPath, { signal: abortController.signal });
+            }
           );
           await this.hooks.onMutated();
           this.post({ type: 'toast', level: 'info', message: '已提取所有远程分支。' });
@@ -483,12 +504,22 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
               updateStrategy: isRebase ? 'rebase' : 'merge',
             });
           }
+          const abortController = new AbortController();
           await vscode.window.withProgress(
             {
               location: vscode.ProgressLocation.Notification,
               title: isRebase ? '正在变基拉取 (Pull --rebase)...' : '正在拉取并合并 (Pull)...',
+              cancellable: true,
             },
-            () => this.ops.pull(repo.rootPath, isRebase, this.hooks.buildOpCallbacks(repo.rootPath))
+            (_progress, token) => {
+              token.onCancellationRequested(() => abortController.abort());
+              return this.ops.pull(
+                repo.rootPath,
+                isRebase,
+                this.hooks.buildOpCallbacks(repo.rootPath),
+                { signal: abortController.signal }
+              );
+            }
           );
           await this.hooks.onMutated();
           this.post({ type: 'toast', level: 'info', message: isRebase ? '变基拉取完成。' : '拉取合并完成。' });
@@ -518,17 +549,25 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
           if (!repo) {
             return;
           }
+          const abortController = new AbortController();
           await vscode.window.withProgress(
-            { location: vscode.ProgressLocation.Notification, title: `正在推送 ${msg.localBranch}...` },
-            () =>
-              this.ops.push(repo.rootPath, {
+            {
+              location: vscode.ProgressLocation.Notification,
+              title: `正在推送 ${msg.localBranch}...`,
+              cancellable: true,
+            },
+            (_progress, token) => {
+              token.onCancellationRequested(() => abortController.abort());
+              return this.ops.push(repo.rootPath, {
                 remoteName: msg.remoteName,
                 localBranch: msg.localBranch,
                 remoteBranch: msg.remoteBranch,
                 forceWithLease: msg.forceWithLease,
                 pushTags: msg.pushTags,
                 setUpstream: true,
-              })
+                signal: abortController.signal,
+              });
+            }
           );
           await this.hooks.onMutated();
           this.post({ type: 'toast', level: 'info', message: `已推送到 ${msg.remoteName}/${msg.remoteBranch}。` });
@@ -852,7 +891,9 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
       }
     } catch (err) {
       const text = getGitErrorMessage(err);
-      if (isMergeConflictError(err)) {
+      if (isGitCommandCancelledError(err)) {
+        this.post({ type: 'toast', level: 'warning', message: '已强制中止操作及相关 Git Hook。' });
+      } else if (isMergeConflictError(err)) {
         this.post({ type: 'toast', level: 'warning', message: '检测到合并冲突，请在顶部横幅打开三栏合并编辑器解决。' });
       } else {
         this.post({ type: 'toast', level: 'error', message: text });
@@ -1156,6 +1197,11 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
           this.post({ type: 'toast', level: 'info', message: '已清理失效的工作树记录。' });
         }
       }
+      return;
+    }
+
+    if (this.hooks.openWorktreeFolder) {
+      await this.hooks.openWorktreeFolder(resolved);
       return;
     }
 

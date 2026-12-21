@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { GitCli } from '../../src/git/cli';
+import { GitCli, isGitCommandCancelledError } from '../../src/git/cli';
 import { loadCommitDetails, loadFileDiff } from '../../src/git/details';
 import { loadCommitLog } from '../../src/git/log';
 import { GitOperations } from '../../src/git/operations';
@@ -769,5 +769,156 @@ describe('Edge Cases: Empty Repo, Detached HEAD, Binary Diff, Single-Hunk Revert
     await ops.createBranch(repo, { name: 'dev', baseRef: c2, checkout: false, overwrite: true });
     const devHash = (await cli.exec(['rev-parse', 'refs/heads/dev'], { cwd: repo })).stdout.trim();
     assert.equal(devHash, c2);
+  });
+
+  it('streams pre-push hook output live to console entries while running and before completion', async () => {
+    const bare = path.join(tmpDir, 'hook-stream-bare.git');
+    const repo = path.join(tmpDir, 'hook-stream-repo');
+    await fs.mkdir(bare, { recursive: true });
+    await fs.mkdir(repo, { recursive: true });
+    await cli.exec(['init', '--bare', '-b', 'main'], { cwd: bare });
+    await cli.exec(['init', '-b', 'main'], { cwd: repo });
+    await cli.exec(['config', 'user.name', 'Test'], { cwd: repo });
+    await cli.exec(['config', 'user.email', 'test@example.com'], { cwd: repo });
+    await cli.exec(['remote', 'add', 'origin', bare], { cwd: repo });
+
+    await fs.writeFile(path.join(repo, 'a.txt'), 'hello\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: repo });
+    await cli.exec(['commit', '-m', 'init'], { cwd: repo });
+
+    const hookPath = path.join(repo, '.git', 'hooks', 'pre-push');
+    await fs.writeFile(
+      hookPath,
+      '#!/bin/sh\necho "[pre-push] step 1: linting"\nsleep 0.15\necho "[pre-push] step 2: done" >&2\nexit 0\n',
+      { mode: 0o755 }
+    );
+
+    const localCli = new GitCli();
+    const localOps = new GitOperations(localCli);
+    const seenStatuses: string[] = [];
+    let sawHookWhileRunning = false;
+    const liveChunks: string[] = [];
+
+    const unsub = localCli.onConsoleEntry((entry) => {
+      if (entry.command.includes('push')) {
+        if (entry.status) {
+          seenStatuses.push(entry.status);
+        }
+        if (entry.status === 'running' && (entry.output ?? '').includes('[pre-push] step 1')) {
+          sawHookWhileRunning = true;
+        }
+      }
+    });
+
+    try {
+      await localOps.push(repo, {
+        remoteName: 'origin',
+        localBranch: 'main',
+        remoteBranch: 'main',
+        setUpstream: true,
+        onOutput: (chunk) => liveChunks.push(chunk),
+      });
+    } finally {
+      unsub();
+    }
+
+    assert.equal(seenStatuses[0], 'running');
+    assert.equal(seenStatuses[seenStatuses.length - 1], 'success');
+    assert.equal(sawHookWhileRunning, true);
+    const combinedLive = liveChunks.join('');
+    assert.ok(combinedLive.includes('[pre-push] step 1: linting'));
+    assert.ok(combinedLive.includes('[pre-push] step 2: done'));
+
+    const lastEntry = localCli.getConsoleEntries().at(-1);
+    assert.equal(lastEntry?.status, 'success');
+    assert.ok((lastEntry?.output ?? '').includes('[pre-push] step 1: linting'));
+    assert.ok((lastEntry?.output ?? '').includes('[pre-push] step 2: done'));
+  });
+
+  it('force-terminates git push AND its pre-push hook subprocess tree immediately on cancel', async () => {
+    const bare = path.join(tmpDir, 'hook-abort-bare.git');
+    const repo = path.join(tmpDir, 'hook-abort-repo');
+    await fs.mkdir(bare, { recursive: true });
+    await fs.mkdir(repo, { recursive: true });
+    await cli.exec(['init', '--bare', '-b', 'main'], { cwd: bare });
+    await cli.exec(['init', '-b', 'main'], { cwd: repo });
+    await cli.exec(['config', 'user.name', 'Test'], { cwd: repo });
+    await cli.exec(['config', 'user.email', 'test@example.com'], { cwd: repo });
+    await cli.exec(['remote', 'add', 'origin', bare], { cwd: repo });
+
+    await fs.writeFile(path.join(repo, 'b.txt'), 'abort-test\n', 'utf8');
+    await cli.exec(['add', '.'], { cwd: repo });
+    await cli.exec(['commit', '-m', 'init'], { cwd: repo });
+
+    const pidFile = path.join(tmpDir, 'hook-grandchild.pid');
+    const hookPath = path.join(repo, '.git', 'hooks', 'pre-push');
+    // Hook ignores SIGTERM briefly? No, spawns a 30s grandchild sleep and waits on it.
+    await fs.writeFile(
+      hookPath,
+      [
+        '#!/bin/sh',
+        'trap "" TERM',
+        'sleep 30 &',
+        'CHILD_PID=$!',
+        `echo "$CHILD_PID" > ${JSON.stringify(pidFile)}`,
+        'echo "[pre-push] RUNNING_LONG_HOOK"',
+        'wait "$CHILD_PID"',
+        'exit 0',
+      ].join('\n'),
+      { mode: 0o755 }
+    );
+
+    const localCli = new GitCli();
+    const localOps = new GitOperations(localCli);
+    const abortController = new AbortController();
+    const startedAt = Date.now();
+
+    await assert.rejects(
+      () =>
+        localOps.push(repo, {
+          remoteName: 'origin',
+          localBranch: 'main',
+          remoteBranch: 'main',
+          signal: abortController.signal,
+          onOutput: (chunk) => {
+            if (chunk.includes('RUNNING_LONG_HOOK') && !abortController.signal.aborted) {
+              abortController.abort();
+            }
+          },
+        }),
+      (err) => {
+        assert.equal(isGitCommandCancelledError(err), true);
+        return true;
+      }
+    );
+
+    const elapsedMs = Date.now() - startedAt;
+    assert.ok(elapsedMs < 5000, `Expected fast force-kill, took ${elapsedMs}ms`);
+
+    // Verify the grandchild sleep process spawned by the hook is actually dead (even though hook trapped SIGTERM!)
+    const rawPid = (await fs.readFile(pidFile, 'utf8')).trim();
+    const grandchildPid = Number(rawPid);
+    assert.ok(Number.isFinite(grandchildPid) && grandchildPid > 0);
+    // Give kernel a brief tick after SIGKILL to reap process table entry
+    await new Promise((r) => setTimeout(r, 80));
+    let stillAlive = true;
+    try {
+      process.kill(grandchildPid, 0);
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code === 'ESRCH') {
+        stillAlive = false;
+      }
+    }
+    assert.equal(stillAlive, false, `Expected grandchild PID ${grandchildPid} to be force-killed`);
+
+    // Verify console entry shows cancelled status AND preserved live hook output
+    const lastEntry = localCli.getConsoleEntries().at(-1);
+    assert.equal(lastEntry?.status, 'cancelled');
+    assert.ok((lastEntry?.output ?? '').includes('RUNNING_LONG_HOOK'));
+
+    // Verify bare remote never received the push
+    const remoteRefs = await cli.exec(['for-each-ref', 'refs/heads'], { cwd: bare, silent: true });
+    assert.equal(remoteRefs.stdout.trim(), '');
   });
 });

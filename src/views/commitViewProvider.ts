@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import * as vscode from 'vscode';
-import { getGitErrorMessage, GitCli, isMergeConflictError } from '../git/cli';
+import { getGitErrorMessage, GitCli, isGitCommandCancelledError, isMergeConflictError } from '../git/cli';
 import { loadFileDiff } from '../git/details';
 import { GitOperations, type OperationCallbacks } from '../git/operations';
 import { RepoManager } from '../git/repoManager';
@@ -377,26 +377,37 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
           if (!repo) {
             return;
           }
-          await this.ops.commit(repo.rootPath, {
-            message: msg.message,
-            paths: msg.paths,
-            amend: msg.amend,
-            signOff: msg.signOff,
-            useStaging: msg.useStaging,
-          });
+          const abortController = new AbortController();
+          await vscode.window.withProgress(
+            {
+              location: vscode.ProgressLocation.Notification,
+              title: msg.amend ? '正在修订提交 (Commit --amend)...' : '正在提交 (Commit)...',
+              cancellable: true,
+            },
+            (_progress, token) => {
+              token.onCancellationRequested(() => abortController.abort());
+              return this.ops.commit(repo.rootPath, {
+                message: msg.message,
+                paths: msg.paths,
+                amend: msg.amend,
+                signOff: msg.signOff,
+                useStaging: msg.useStaging,
+                signal: abortController.signal,
+              });
+            }
+          );
           await this.stateService.pushCommitHistory(repo.id, msg.message);
-          if (msg.andPush) {
-            await vscode.window.withProgress(
-              { location: vscode.ProgressLocation.Notification, title: '正在推送提交...' },
-              () => this.ops.push(repo.rootPath)
-            );
-          }
           await this.hooks.onMutated();
-          this.post({
-            type: 'toast',
-            level: 'info',
-            message: msg.andPush ? '已提交并推送到远程。' : '提交成功。',
-          });
+          if (msg.andPush) {
+            this.post({ type: 'toast', level: 'info', message: '提交成功，正在打开推送确认面板...' });
+            await vscode.commands.executeCommand('ideaGit.push');
+          } else {
+            this.post({
+              type: 'toast',
+              level: 'info',
+              message: '提交成功。',
+            });
+          }
           break;
         }
         case 'openDiff': {
@@ -790,7 +801,13 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
       }
     } catch (err) {
       const text = getGitErrorMessage(err);
-      if (isMergeConflictError(err)) {
+      if (isGitCommandCancelledError(err)) {
+        this.post({
+          type: 'toast',
+          level: 'warning',
+          message: '已强制中止操作及正在执行的 Git Hook。',
+        });
+      } else if (isMergeConflictError(err)) {
         this.post({
           type: 'toast',
           level: 'warning',

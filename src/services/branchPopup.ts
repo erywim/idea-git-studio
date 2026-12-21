@@ -13,6 +13,7 @@ export interface BranchPopupCallbacks {
   onCompareWithCurrent: (baseBranch: string, targetBranch: string) => void;
   onShowDiffWithWorking: (branchName: string) => void;
   onOpenPushDialog: () => void;
+  openWorktreeFolder?: (worktreePath: string) => Promise<'opened' | 'alreadyCurrent'>;
   buildOpCallbacks: (repoRoot: string) => OperationCallbacks;
 }
 
@@ -479,6 +480,11 @@ export class BranchPopupService implements vscode.Disposable {
         await this.ops.pruneWorktrees(repoRoot);
         await this.callbacks.onMutated();
       }
+      return;
+    }
+
+    if (this.callbacks.openWorktreeFolder) {
+      await this.callbacks.openWorktreeFolder(resolved);
       return;
     }
 

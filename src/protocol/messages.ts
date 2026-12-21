@@ -326,8 +326,11 @@ export interface ConsoleEntry {
   command: string;
   stdout: string;
   stderr: string;
+  /** Chronologically interleaved stdout + stderr (ANSI-cleaned) */
+  output?: string;
   exitCode: number;
   durationMs: number;
+  status?: 'running' | 'success' | 'error' | 'cancelled';
 }
 
 export interface BranchComparePayload {
@@ -410,6 +413,7 @@ export type GitPanelToExtMessage =
   | { type: 'openOnRemote'; kind: 'commit' | 'branch' | 'file'; value: string }
   | { type: 'updatePreferences'; patch: Partial<UiPreferences> }
   | { type: 'clearConsole' }
+  | { type: 'killConsoleCommand'; id: string }
   /* Branch operations */
   | { type: 'branchAction'; action: 'checkout' | 'newBranchFrom' | 'checkoutAndRebase' | 'rebaseOnto' | 'mergeIntoCurrent' | 'rename' | 'delete' | 'push' | 'pull' | 'update' | 'fetch' | 'toggleFavorite' | 'compareWithCurrent' | 'showDiffWithWorking' | 'openWorktree' | 'createWorktree' | 'removeWorktree'; branch: BranchInfo }
   | { type: 'openWorktree'; path: string }
@@ -536,4 +540,45 @@ export type MergeEditorToExtMessage =
 export type ExtToMergeEditorMessage =
   | { type: 'loadMerge'; payload: MergeFilePayload; language: 'zh-CN' | 'en' }
   | { type: 'saved'; remainingFiles: string[] }
+  | { type: 'editorThemeUpdated'; css: string };
+
+/* ================= Messages: Standalone Push Panel ================= */
+
+export type PushPanelToExtMessage =
+  | { type: 'ready' }
+  | { type: 'refresh'; remoteName?: string; remoteBranch?: string }
+  | { type: 'loadCommitFiles'; hash: string }
+  | {
+      type: 'openFileDiff';
+      files: ChangedFile[];
+      activeIndex: number;
+      commitHash?: string;
+    }
+  | {
+      type: 'executePush';
+      localBranch: string;
+      remoteName: string;
+      remoteBranch: string;
+      forceWithLease: boolean;
+      pushTags: boolean;
+    }
+  | { type: 'cancelPush' }
+  | { type: 'close' };
+
+export type ExtToPushPanelMessage =
+  | {
+      type: 'previewLoaded';
+      preview: PushPreviewPayload;
+      groupFilesByDirectory: boolean;
+      compactMiddlePackages: boolean;
+    }
+  | { type: 'commitFilesLoaded'; hash: string; files: ChangedFile[] }
+  | { type: 'loading'; busy: boolean; message?: string }
+  | {
+      type: 'pushLog';
+      command?: string;
+      output: string;
+      status: 'running' | 'success' | 'error' | 'cancelled';
+    }
+  | { type: 'error'; message: string }
   | { type: 'editorThemeUpdated'; css: string };
