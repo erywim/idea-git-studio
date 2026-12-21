@@ -5,6 +5,7 @@ import { getGitErrorMessage, GitCli } from '../git/cli';
 import { GitOperations, suggestWorktreePath, type OperationCallbacks } from '../git/operations';
 import { RepoManager } from '../git/repoManager';
 import { buildRemoteLink } from '../git/remoteUrl';
+import { findMatchingRemoteBranches } from '../protocol/logFilter';
 import type { BranchInfo, TagInfo, WorktreeInfo } from '../protocol/messages';
 import { WorkspaceStateService } from './workspaceState';
 
@@ -395,6 +396,49 @@ export class BranchPopupService implements vscode.Disposable {
           break;
         }
         case 'delete': {
+          if (branch.type === 'local') {
+            const snap = await this.repoManager.loadSnapshot(repoId, [], []);
+            const matchingRemotes = snap
+              ? findMatchingRemoteBranches(branch, snap.branches)
+              : [];
+            const primaryRemote = matchingRemotes[0]?.name;
+            if (primaryRemote) {
+              const choice = await vscode.window.showWarningMessage(
+                `确认删除本地分支 ${branch.name} 吗？检测到对应的远程分支 ${primaryRemote}。`,
+                { modal: true },
+                '仅删除本地分支',
+                '同时删除远程分支'
+              );
+              if (choice === '仅删除本地分支') {
+                await this.ops.deleteBranch(repoRoot, branch.name, 'local', opCb);
+                await this.callbacks.onMutated();
+                vscode.window.showInformationMessage(`已删除本地分支 ${branch.name}。`);
+              } else if (choice === '同时删除远程分支') {
+                await this.ops.deleteBranch(repoRoot, branch.name, 'local', opCb);
+                try {
+                  const remoteRes = await this.ops.deleteBranch(
+                    repoRoot,
+                    primaryRemote,
+                    'remote',
+                    opCb
+                  );
+                  await this.callbacks.onMutated();
+                  vscode.window.showInformationMessage(
+                    remoteRes.alreadyDeletedOnRemote
+                      ? `已删除本地分支 ${branch.name}，并清理远端已不存在的 ${primaryRemote} 引用。`
+                      : `已删除本地分支 ${branch.name} 及远程分支 ${primaryRemote}。`
+                  );
+                } catch (remoteErr) {
+                  await this.callbacks.onMutated();
+                  vscode.window.showErrorMessage(
+                    `已删除本地分支 ${branch.name}，但删除远程分支 ${primaryRemote} 失败：${getGitErrorMessage(remoteErr)}`
+                  );
+                }
+              }
+              break;
+            }
+          }
+
           const confirm = await vscode.window.showWarningMessage(
             branch.type === 'remote'
               ? `确认删除远程分支 ${branch.name} 吗？此操作会推送删除到远程仓库。`

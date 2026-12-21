@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import type { ChangedFile, InteractiveRebaseEntry, PushPreviewPayload, RemoteInfo } from '@protocol/messages';
+import type { BranchInfo, ChangedFile, InteractiveRebaseEntry, PushPreviewPayload, RemoteInfo } from '@protocol/messages';
 import { FileTree } from '../common/FileTree';
 import { Modal } from '../common/Modal';
 import { SplitPane } from '../common/SplitPane';
@@ -669,6 +669,133 @@ export const NewBranchModal: React.FC<{
           <input type="checkbox" checked={overwrite} onChange={(e) => setOverwrite(e.target.checked)} />
           <span>覆盖已有同名本地分支 (Overwrite existing branch)</span>
         </label>
+      </div>
+    </Modal>
+  );
+};
+
+export const DeleteBranchModal: React.FC<{
+  branch: BranchInfo | null;
+  matchingRemotes: BranchInfo[];
+  onClose: () => void;
+  onConfirm: (branch: BranchInfo, deleteRemoteBranch?: string) => void;
+}> = ({ branch, matchingRemotes, onClose, onConfirm }) => {
+  const [alsoDeleteRemote, setAlsoDeleteRemote] = useState(false);
+  const [selectedRemote, setSelectedRemote] = useState('');
+
+  const matchingKey = matchingRemotes.map((r) => r.name).join(',');
+  useEffect(() => {
+    setAlsoDeleteRemote(false);
+    setSelectedRemote(matchingRemotes[0]?.name ?? '');
+  }, [branch?.fullName, matchingKey]);
+
+  if (!branch) {
+    return null;
+  }
+
+  const isLocal = branch.type === 'local';
+  const hasMatchingRemote = isLocal && matchingRemotes.length > 0;
+  const targetRemote = hasMatchingRemote ? selectedRemote || matchingRemotes[0].name : undefined;
+
+  return (
+    <Modal
+      open={Boolean(branch)}
+      title={isLocal ? '删除本地分支' : '删除远程分支'}
+      width={460}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="ig-btn ig-btn-secondary" onClick={onClose}>
+            取消
+          </button>
+          <button
+            type="button"
+            className="ig-btn ig-btn-danger"
+            onClick={() => {
+              onConfirm(branch, alsoDeleteRemote && targetRemote ? targetRemote : undefined);
+              onClose();
+            }}
+          >
+            {alsoDeleteRemote && targetRemote ? '删除本地及远程分支' : '删除'}
+          </button>
+        </>
+      }
+    >
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div style={{ fontSize: 12.5, lineHeight: 1.5 }}>
+          {isLocal ? (
+            <>
+              确认删除本地分支 <strong>{branch.name}</strong> 吗？
+            </>
+          ) : (
+            <>
+              确认删除远程分支 <strong>{branch.name}</strong> 吗？此操作将推送删除到远程仓库。
+            </>
+          )}
+        </div>
+
+        {hasMatchingRemote && (
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 6,
+              padding: '8px 10px',
+              borderRadius: 5,
+              border: '1px solid var(--ig-border)',
+              background: 'var(--ig-surface)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+              <label
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  fontSize: 12,
+                  cursor: 'pointer',
+                  userSelect: 'none',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  className="ig-checkbox"
+                  checked={alsoDeleteRemote}
+                  onChange={(e) => setAlsoDeleteRemote(e.target.checked)}
+                />
+                <span>
+                  同时删除远程分支
+                  {matchingRemotes.length === 1 && (
+                    <>
+                      {' '}
+                      <code style={{ color: 'var(--ig-ref-remote)' }}>{matchingRemotes[0].name}</code>
+                    </>
+                  )}
+                </span>
+              </label>
+              {matchingRemotes.length > 1 && (
+                <select
+                  className="ig-select"
+                  value={targetRemote}
+                  disabled={!alsoDeleteRemote}
+                  aria-label="选择要同步删除的远程分支"
+                  onChange={(e) => setSelectedRemote(e.target.value)}
+                >
+                  {matchingRemotes.map((r) => (
+                    <option key={r.name} value={r.name}>
+                      {r.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+            {alsoDeleteRemote && targetRemote && (
+              <div style={{ fontSize: 11, color: 'var(--ig-status-conflict)', paddingLeft: 21 }}>
+                将同步推送删除远程仓库上的 {targetRemote}（若远端已删除则自动清理本地引用）。
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </Modal>
   );

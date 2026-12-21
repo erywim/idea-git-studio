@@ -5,6 +5,7 @@ import {
   applyBranchFilter,
   clearFilterDimension,
   didBranchFilterChange,
+  findMatchingRemoteBranches,
   isBranchFilterActive,
   pruneStaleBranchFilter,
   resolveSelectedBranchForFilter,
@@ -438,5 +439,47 @@ describe('logFilter helpers (auto-filter, clear chip, stale branch pruning)', ()
     // Pagination (`append: true`) should NOT redundantly reload when selection didn't change
     assert.equal(shouldReloadCommitDetailsOnLogLoaded(['096ff369'], ['096ff369'], true), false);
     assert.equal(shouldReloadCommitDetailsOnLogLoaded([], ['096ff369'], true), true);
+  });
+
+  it('finds matching remote branches for a local branch (upstream first, then origin, then other remotes)', () => {
+    const localWithUpstream: BranchInfo = {
+      ...mkBranch('fix/foo', 'local'),
+      upstream: 'upstream/fix/foo-custom',
+    };
+    const localWithoutUpstream: BranchInfo = mkBranch('feat/bar', 'local');
+    const localOnly: BranchInfo = mkBranch('wip/local-only', 'local');
+
+    const remoteOriginFoo: BranchInfo = { ...mkBranch('origin/fix/foo', 'remote'), remote: 'origin' };
+    const remoteUpstreamCustom: BranchInfo = {
+      ...mkBranch('upstream/fix/foo-custom', 'remote'),
+      remote: 'upstream',
+    };
+    const remoteForkBar: BranchInfo = { ...mkBranch('fork/feat/bar', 'remote'), remote: 'fork' };
+    const remoteOriginBar: BranchInfo = { ...mkBranch('origin/feat/bar', 'remote'), remote: 'origin' };
+
+    const all = [
+      localWithUpstream,
+      localWithoutUpstream,
+      localOnly,
+      remoteForkBar,
+      remoteOriginFoo,
+      remoteUpstreamCustom,
+      remoteOriginBar,
+    ];
+
+    // Upstream comes first, followed by same-name origin remote
+    assert.deepEqual(
+      findMatchingRemoteBranches(localWithUpstream, all).map((b) => b.name),
+      ['upstream/fix/foo-custom', 'origin/fix/foo']
+    );
+    // Without upstream, origin comes before other remotes
+    assert.deepEqual(
+      findMatchingRemoteBranches(localWithoutUpstream, all).map((b) => b.name),
+      ['origin/feat/bar', 'fork/feat/bar']
+    );
+    // Local-only branch has no matching remote
+    assert.deepEqual(findMatchingRemoteBranches(localOnly, all), []);
+    // Remote branch itself never returns remote matches
+    assert.deepEqual(findMatchingRemoteBranches(remoteOriginBar, all), []);
   });
 });

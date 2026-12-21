@@ -284,6 +284,7 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
       msg.type === 'pullCurrent' ||
       msg.type === 'executePush' ||
       msg.type === 'branchAction' ||
+      msg.type === 'deleteBranch' ||
       msg.type === 'commitAction' ||
       msg.type === 'resetBranch' ||
       msg.type === 'createBranch' ||
@@ -596,6 +597,53 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
           }
           await this.hooks.onMutated();
           this.post({ type: 'toast', level: 'info', message: `已创建分支 ${msg.name.trim()}。` });
+          break;
+        }
+        case 'deleteBranch': {
+          if (!repo) {
+            return;
+          }
+          const opCb = this.hooks.buildOpCallbacks(repo.rootPath);
+          const delRes = await this.ops.deleteBranch(
+            repo.rootPath,
+            msg.branch.name,
+            msg.branch.type,
+            opCb
+          );
+
+          if (msg.branch.type === 'local' && msg.deleteRemoteBranch) {
+            try {
+              const remoteRes = await this.ops.deleteBranch(
+                repo.rootPath,
+                msg.deleteRemoteBranch,
+                'remote',
+                opCb
+              );
+              await this.hooks.onMutated();
+              this.post({
+                type: 'toast',
+                level: 'info',
+                message: remoteRes.alreadyDeletedOnRemote
+                  ? `已删除本地分支 ${msg.branch.name}，并清理远端已不存在的 ${msg.deleteRemoteBranch} 引用。`
+                  : `已删除本地分支 ${msg.branch.name} 及远程分支 ${msg.deleteRemoteBranch}。`,
+              });
+            } catch (remoteErr) {
+              await this.hooks.onMutated();
+              const errMsg = `已删除本地分支 ${msg.branch.name}，但删除远程分支 ${msg.deleteRemoteBranch} 失败：${getGitErrorMessage(remoteErr)}`;
+              this.post({ type: 'toast', level: 'error', message: errMsg });
+              vscode.window.showErrorMessage(`IDEA Git: ${errMsg}`);
+            }
+            break;
+          }
+
+          await this.hooks.onMutated();
+          this.post({
+            type: 'toast',
+            level: 'info',
+            message: delRes.alreadyDeletedOnRemote
+              ? `远程分支 ${msg.branch.name} 在远端已不存在，已清理本地残留引用。`
+              : `已删除分支 ${msg.branch.name}。`,
+          });
           break;
         }
         case 'branchAction': {

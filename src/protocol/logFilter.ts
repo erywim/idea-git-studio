@@ -156,3 +156,55 @@ export function shouldReloadCommitDetailsOnLogLoaded(
   }
   return nextSelectedHashes.some((h, idx) => h !== prevSelectedHashes[idx]);
 }
+
+/**
+ * Finds remote-tracking branches corresponding to a local branch:
+ * 1. Explicit upstream tracking branch (`branch.upstream`), if present in `allBranches`.
+ * 2. Any remote branch `<remote>/<branch.name>` matching the same short name (preferring `origin` first).
+ */
+export function findMatchingRemoteBranches(
+  branch: BranchInfo,
+  allBranches: readonly BranchInfo[]
+): BranchInfo[] {
+  if (branch.type !== 'local') {
+    return [];
+  }
+  const remotes = allBranches.filter((b) => b.type === 'remote');
+  const matched: BranchInfo[] = [];
+  const seen = new Set<string>();
+
+  if (branch.upstream) {
+    const upstreamMatch = remotes.find((r) => r.name === branch.upstream);
+    if (upstreamMatch) {
+      matched.push(upstreamMatch);
+      seen.add(upstreamMatch.name);
+    }
+  }
+
+  const sameNameMatches = remotes
+    .filter((r) => {
+      if (seen.has(r.name)) {
+        return false;
+      }
+      if (r.remote) {
+        return r.name === `${r.remote}/${branch.name}`;
+      }
+      const slash = r.name.indexOf('/');
+      return slash > 0 && r.name.slice(slash + 1) === branch.name;
+    })
+    .sort((a, b) => {
+      if (a.remote === 'origin' && b.remote !== 'origin') {
+        return -1;
+      }
+      if (b.remote === 'origin' && a.remote !== 'origin') {
+        return 1;
+      }
+      return a.name.localeCompare(b.name);
+    });
+
+  for (const m of sameNameMatches) {
+    matched.push(m);
+    seen.add(m.name);
+  }
+  return matched;
+}

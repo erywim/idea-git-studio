@@ -425,6 +425,7 @@ export type GitPanelToExtMessage =
   | { type: 'loadPushCommitFiles'; hash: string }
   | { type: 'executePush'; localBranch: string; remoteName: string; remoteBranch: string; forceWithLease: boolean; pushTags: boolean }
   | { type: 'createBranch'; baseRef: string; name: string; checkout: boolean; fromRemote?: boolean; overwrite?: boolean }
+  | { type: 'deleteBranch'; branch: BranchInfo; deleteRemoteBranch?: string }
   | { type: 'createTag'; hash: string; name: string; message?: string }
   | { type: 'tagAction'; action: 'checkout' | 'newBranchFrom' | 'delete' | 'push'; tag: TagInfo }
   | { type: 'manageRemotes'; action: 'list' | 'add' | 'edit' | 'remove'; name?: string; url?: string }

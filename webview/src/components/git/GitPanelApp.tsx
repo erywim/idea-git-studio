@@ -24,6 +24,7 @@ import {
 import {
   applyBranchFilter,
   didBranchFilterChange,
+  findMatchingRemoteBranches,
   pruneStaleBranchFilter,
   resolveSelectedBranchForFilter,
   shouldReloadCommitDetailsOnLogLoaded,
@@ -52,6 +53,7 @@ import { CommitTable } from './CommitTable';
 import { ConsoleTab } from './ConsoleTab';
 import { FileHistoryTab } from './FileHistoryTab';
 import {
+  DeleteBranchModal,
   InteractiveRebaseModal,
   NewBranchModal,
   NewTagModal,
@@ -157,6 +159,7 @@ export const GitPanelApp: React.FC = () => {
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [resetModal, setResetModal] = useState<{ hash: string; subject: string } | null>(null);
   const [newBranchModal, setNewBranchModal] = useState<{ baseRef: string; fromRemote?: boolean } | null>(null);
+  const [deleteBranchModal, setDeleteBranchModal] = useState<BranchInfo | null>(null);
   const [newTagModal, setNewTagModal] = useState<{ hash: string } | null>(null);
   const [remotesModalOpen, setRemotesModalOpen] = useState(false);
   const [rebaseModal, setRebaseModal] = useState<{ baseHash: string; entries: InteractiveRebaseEntry[] } | null>(null);
@@ -1173,6 +1176,10 @@ export const GitPanelApp: React.FC = () => {
                         setUpdateModalOpen(true);
                         return;
                       }
+                      if (action === 'delete') {
+                        setDeleteBranchModal(branch);
+                        return;
+                      }
                       post({ type: 'branchAction', action, branch });
                     }}
                     onTagAction={(action, tag) => post({ type: 'tagAction', action, tag })}
@@ -1243,6 +1250,17 @@ export const GitPanelApp: React.FC = () => {
               overwrite,
             });
           }
+        }}
+      />
+
+      <DeleteBranchModal
+        branch={deleteBranchModal}
+        matchingRemotes={
+          deleteBranchModal ? findMatchingRemoteBranches(deleteBranchModal, branches) : []
+        }
+        onClose={() => setDeleteBranchModal(null)}
+        onConfirm={(branch, deleteRemoteBranch) => {
+          post({ type: 'deleteBranch', branch, deleteRemoteBranch });
         }}
       />
 
