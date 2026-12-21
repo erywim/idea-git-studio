@@ -118,9 +118,14 @@ export class GitPanelProvider implements vscode.WebviewViewProvider, vscode.Disp
     this.sendOrQueue({ type: 'openCompareTab', baseBranch, targetBranch });
   }
 
-  async focusCommit(hash: string): Promise<void> {
-    await this.reveal();
-    this.sendOrQueue({ type: 'focusCommit', hash });
+  async focusCommit(hash: string, filePath?: string, repoId?: string): Promise<void> {
+    if (repoId && this.repoManager.getActiveRepo()?.id !== repoId) {
+      if (this.repoManager.setActiveRepo(repoId)) {
+        await this.hooks.onMutated();
+      }
+    }
+    await this.reveal(false);
+    this.sendOrQueue({ type: 'focusCommit', hash, filePath });
   }
 
   async openPushDialog(override?: { remoteName?: string; remoteBranch?: string }): Promise<void> {

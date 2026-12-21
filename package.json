@@ -439,6 +439,11 @@
           "minimum": 30,
           "maximum": 3600,
           "description": "后台自动提取远程的间隔秒数（默认 180 秒，范围 30–3600 秒）。"
+        },
+        "ideaGit.codeAuthorLens": {
+          "type": "boolean",
+          "default": true,
+          "description": "在每个方法、函数、类、结构体声明上方显示 IntelliJ IDEA 风格的作者声明（点击展开 Git Blame 注解与提交记录，再次点击记录定位到对应 Commit 与文件）。"
         }
       }
     }

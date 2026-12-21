@@ -168,6 +168,12 @@ export const GitPanelApp: React.FC = () => {
 
   const toastTimerRef = useRef<number | undefined>(undefined);
   const searchDebounceRef = useRef<number | undefined>(undefined);
+  const pendingFocusRef = useRef<{
+    hash: string;
+    filePath?: string;
+    stage: 'initial' | 'unfiltered' | 'hash-query';
+  } | null>(null);
+  const pendingHighlightFileRef = useRef<{ hash: string; filePath: string } | null>(null);
 
   const showToast = useCallback((level: 'info' | 'warning' | 'error', message: string) => {
     setToast({ level, message });
@@ -274,11 +280,70 @@ export const GitPanelApp: React.FC = () => {
         case 'logLoaded':
           setLogDataMap((prev) => {
             const cur = prev[msg.tabId] ?? emptyTabData();
-            const stillSelected = cur.selectedHashes.filter((h) => msg.rows.some((r) => r.hash === h));
-            const nextSelected = stillSelected.length > 0 ? stillSelected : msg.rows[0] ? [msg.rows[0].hash] : [];
-            if (shouldReloadCommitDetailsOnLogLoaded(cur.selectedHashes, nextSelected, Boolean(msg.append))) {
-              post({ type: 'loadCommitDetails', tabId: msg.tabId, hashes: nextSelected });
+            let nextSelected: string[];
+            let nextScrollToIndex = cur.scrollToIndex;
+
+            const pending = msg.tabId === 'log-1' ? pendingFocusRef.current : null;
+            if (pending) {
+              const foundIdx = msg.rows.findIndex(
+                (r) => r.hash === pending.hash || r.hash.startsWith(pending.hash)
+              );
+              if (foundIdx >= 0) {
+                const targetHash = msg.rows[foundIdx].hash;
+                pendingFocusRef.current = null;
+                pendingHighlightFileRef.current = pending.filePath
+                  ? { hash: targetHash, filePath: pending.filePath }
+                  : null;
+                nextSelected = [targetHash];
+                nextScrollToIndex = foundIdx;
+                post({ type: 'loadCommitDetails', tabId: msg.tabId, hashes: [targetHash] });
+              } else {
+                const stillSelected = cur.selectedHashes.filter((h) =>
+                  msg.rows.some((r) => r.hash === h)
+                );
+                nextSelected =
+                  stillSelected.length > 0 ? stillSelected : msg.rows[0] ? [msg.rows[0].hash] : [];
+                if (pending.stage === 'initial') {
+                  pendingFocusRef.current = { ...pending, stage: 'unfiltered' };
+                  const cleanFilter = { ...DEFAULT_LOG_FILTER };
+                  setSelectedBranch(null);
+                  setTabs((tPrev) =>
+                    tPrev.map((t) =>
+                      t.id === 'log-1' && t.kind === 'log' ? { ...t, filter: cleanFilter } : t
+                    )
+                  );
+                  post({ type: 'loadLog', tabId: 'log-1', filter: cleanFilter, limit: 1000 });
+                } else if (pending.stage === 'unfiltered') {
+                  pendingFocusRef.current = { ...pending, stage: 'hash-query' };
+                  const hashFilter = { ...DEFAULT_LOG_FILTER, query: pending.hash.slice(0, 12) };
+                  setSelectedBranch(null);
+                  setTabs((tPrev) =>
+                    tPrev.map((t) =>
+                      t.id === 'log-1' && t.kind === 'log' ? { ...t, filter: hashFilter } : t
+                    )
+                  );
+                  post({ type: 'loadLog', tabId: 'log-1', filter: hashFilter, limit: 50 });
+                } else {
+                  pendingFocusRef.current = null;
+                }
+              }
+            } else {
+              const stillSelected = cur.selectedHashes.filter((h) =>
+                msg.rows.some((r) => r.hash === h)
+              );
+              nextSelected =
+                stillSelected.length > 0 ? stillSelected : msg.rows[0] ? [msg.rows[0].hash] : [];
+              if (
+                shouldReloadCommitDetailsOnLogLoaded(
+                  cur.selectedHashes,
+                  nextSelected,
+                  Boolean(msg.append)
+                )
+              ) {
+                post({ type: 'loadCommitDetails', tabId: msg.tabId, hashes: nextSelected });
+              }
             }
+
             return {
               ...prev,
               [msg.tabId]: {
@@ -287,6 +352,7 @@ export const GitPanelApp: React.FC = () => {
                 hasMore: msg.hasMore,
                 loading: false,
                 selectedHashes: nextSelected,
+                scrollToIndex: nextScrollToIndex,
                 ...(nextSelected.length === 0
                   ? { details: null, selectedFile: null, embeddedDiff: null }
                   : {}),
@@ -297,21 +363,42 @@ export const GitPanelApp: React.FC = () => {
         case 'commitDetailsLoaded':
           setLogDataMap((prev) => {
             const cur = prev[msg.tabId] ?? emptyTabData();
+            const loadedHash = msg.details?.commit.hash ?? '';
+
+            let highlightedFile: ChangedFile | null = null;
+            const pendingFile = pendingHighlightFileRef.current;
+            if (
+              pendingFile &&
+              msg.details &&
+              (loadedHash === pendingFile.hash || loadedHash.startsWith(pendingFile.hash))
+            ) {
+              const norm = (p: string) => p.replace(/\\/g, '/').replace(/^\.\//, '');
+              const targetNorm = norm(pendingFile.filePath);
+              const targetBase = targetNorm.split('/').pop() ?? targetNorm;
+              highlightedFile =
+                msg.details.files.find(
+                  (f) => norm(f.path) === targetNorm || (f.oldPath && norm(f.oldPath) === targetNorm)
+                ) ??
+                msg.details.files.find((f) => (norm(f.path).split('/').pop() ?? '') === targetBase) ??
+                null;
+              pendingHighlightFileRef.current = null;
+            }
+
             const samePrimaryCommit =
               Boolean(cur.details?.commit.hash) &&
-              cur.details?.commit.hash === msg.details?.commit.hash;
+              cur.details?.commit.hash === loadedHash;
             const preservedFile =
-              samePrimaryCommit && cur.selectedFile
+              !highlightedFile && samePrimaryCommit && cur.selectedFile
                 ? (msg.details?.files.find((f) => f.path === cur.selectedFile?.path) ?? null)
                 : null;
-            const nextSelectedFile = preservedFile ?? msg.details?.files[0] ?? null;
+            const nextSelectedFile = highlightedFile ?? preservedFile ?? msg.details?.files[0] ?? null;
             return {
               ...prev,
               [msg.tabId]: {
                 ...cur,
                 details: msg.details,
                 selectedFile: nextSelectedFile,
-                embeddedDiff: preservedFile ? cur.embeddedDiff : null,
+                embeddedDiff: preservedFile && !highlightedFile ? cur.embeddedDiff : null,
               },
             };
           });
@@ -373,10 +460,37 @@ export const GitPanelApp: React.FC = () => {
             const idx = cur.rows.findIndex((r) => r.hash === msg.hash || r.hash.startsWith(msg.hash));
             if (idx >= 0) {
               const target = cur.rows[idx].hash;
+              pendingFocusRef.current = null;
+              pendingHighlightFileRef.current = msg.filePath
+                ? { hash: target, filePath: msg.filePath }
+                : null;
               post({ type: 'loadCommitDetails', tabId: 'log-1', hashes: [target] });
               return {
                 ...prev,
                 'log-1': { ...cur, selectedHashes: [target], scrollToIndex: idx },
+              };
+            }
+
+            // Commit is not in currently loaded rows (e.g. filtered out, older than 500, or panel still booting)
+            if (cur.rows.length > 0) {
+              pendingFocusRef.current = {
+                hash: msg.hash,
+                filePath: msg.filePath,
+                stage: 'unfiltered',
+              };
+              const cleanFilter = { ...DEFAULT_LOG_FILTER };
+              setSelectedBranch(null);
+              setTabs((tPrev) =>
+                tPrev.map((t) =>
+                  t.id === 'log-1' && t.kind === 'log' ? { ...t, filter: cleanFilter } : t
+                )
+              );
+              post({ type: 'loadLog', tabId: 'log-1', filter: cleanFilter, limit: 1000 });
+            } else {
+              pendingFocusRef.current = {
+                hash: msg.hash,
+                filePath: msg.filePath,
+                stage: 'initial',
               };
             }
             return prev;

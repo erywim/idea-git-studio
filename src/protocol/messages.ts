@@ -457,7 +457,7 @@ export type ExtToGitPanelMessage =
   | { type: 'interactiveRebaseLoaded'; baseHash: string; entries: InteractiveRebaseEntry[] }
   | { type: 'pushPreviewLoaded'; preview: PushPreviewPayload }
   | { type: 'pushCommitFilesLoaded'; hash: string; files: ChangedFile[] }
-  | { type: 'focusCommit'; hash: string }
+  | { type: 'focusCommit'; hash: string; filePath?: string }
   | { type: 'loading'; tabId?: string; busy: boolean; message?: string }
   | { type: 'toast'; level: 'info' | 'warning' | 'error'; message: string }
   | { type: 'editorThemeUpdated'; css: string };

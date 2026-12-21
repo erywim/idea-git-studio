@@ -44,10 +44,8 @@ export function VirtualList<T>({
     const el = containerRef.current;
     const top = scrollToIndex * rowHeight;
     const bottom = top + rowHeight;
-    if (top < el.scrollTop) {
-      el.scrollTop = Math.max(0, top - rowHeight * 2);
-    } else if (bottom > el.scrollTop + el.clientHeight) {
-      el.scrollTop = bottom - el.clientHeight + rowHeight * 2;
+    if (top < el.scrollTop || bottom > el.scrollTop + el.clientHeight) {
+      el.scrollTop = Math.max(0, top - Math.floor(el.clientHeight / 3));
     }
   }, [scrollToIndex, rowHeight]);
 

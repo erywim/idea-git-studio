@@ -7,6 +7,13 @@ import { RepoManager } from './git/repoManager';
 import { AutoFetchService } from './services/autoFetchService';
 import { BlameController } from './services/blameController';
 import { BranchPopupService } from './services/branchPopup';
+import {
+  CodeAuthorProvider,
+  handleCodeAuthorPickCommit,
+  handleCodeAuthorToggleBlame,
+  type CodeAuthorExpandArgs,
+  type CodeAuthorHistoryPickArgs,
+} from './services/codeAuthorProvider';
 import { buildEditorThemeSnapshot } from './services/editorTheme';
 import { promptUpdateStrategy } from './services/pullPrompt';
 import { WorkspaceStateService } from './services/workspaceState';
@@ -43,8 +50,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   let gitPanelProvider: GitPanelProvider;
   let commitViewProvider: CommitViewProvider;
   let branchPopup: BranchPopupService;
+  let blameController: BlameController;
 
   const refreshAllViews = async (): Promise<void> => {
+    blameController?.invalidateCacheAndRefresh();
     await Promise.all([
       gitPanelProvider?.refreshAll(),
       commitViewProvider?.refreshAll(),
@@ -119,7 +128,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     restorePendingOpStashes
   );
 
-  const blameController = new BlameController(cli, repoManager, stateService);
+  blameController = new BlameController(cli, repoManager, stateService);
+  const codeAuthorProvider = new CodeAuthorProvider(blameController);
 
   const buildOpCallbacks = (repoRoot: string): OperationCallbacks => ({
     confirmUntrackedBackup: async (files) => {
@@ -312,6 +322,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     mergeManager,
     pushPanelManager,
     blameController,
+    codeAuthorProvider,
+    vscode.languages.registerCodeLensProvider({ scheme: 'file' }, codeAuthorProvider),
     branchPopup,
     gitPanelProvider,
     commitViewProvider,
@@ -593,16 +605,31 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         vscode.window.showWarningMessage('未能解析远程仓库 Web 链接。');
       }
     }),
-    vscode.commands.registerCommand('ideaGit.showCommitInLog', async (arg?: { repoId?: string; hash?: string }) => {
-      if (arg?.repoId) {
-        repoManager.setActiveRepo(arg.repoId);
+    vscode.commands.registerCommand(
+      'ideaGit.codeAuthorToggleBlame',
+      async (args?: CodeAuthorExpandArgs) => {
+        await handleCodeAuthorToggleBlame(blameController, args);
       }
-      if (arg?.hash) {
-        await gitPanelProvider.focusCommit(arg.hash);
-      } else {
-        await gitPanelProvider.reveal();
+    ),
+    vscode.commands.registerCommand(
+      'ideaGit.codeAuthorPickCommit',
+      async (args?: CodeAuthorHistoryPickArgs) => {
+        await handleCodeAuthorPickCommit(args);
       }
-    }),
+    ),
+    vscode.commands.registerCommand(
+      'ideaGit.showCommitInLog',
+      async (arg?: { repoId?: string; hash?: string; filePath?: string }) => {
+        if (arg?.hash) {
+          await gitPanelProvider.focusCommit(arg.hash, arg.filePath, arg.repoId);
+        } else {
+          if (arg?.repoId) {
+            repoManager.setActiveRepo(arg.repoId);
+          }
+          await gitPanelProvider.reveal();
+        }
+      }
+    ),
     vscode.commands.registerCommand(
       'ideaGit.openDiffForCommitFile',
       async (arg?: { repoId?: string; hash?: string; path?: string }) => {

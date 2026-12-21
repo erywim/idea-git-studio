@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangedFile, FileStatusCode } from '@protocol/messages';
 import { buildFileTree, collectFilePaths, collectFolderIds, type FileTreeNode } from '../../utils/fileTree';
 import { FileTypeIcon } from '../icons/FileTypeIcon';
@@ -73,6 +73,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
   }, [files]);
 
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(new Set());
+  const rootRef = useRef<HTMLDivElement>(null);
 
   React.useEffect(() => {
     if (expandSignal) {
@@ -85,6 +86,42 @@ export const FileTree: React.FC<FileTreeProps> = ({
       setCollapsedIds(new Set(collectFolderIds(tree)));
     }
   }, [collapseSignal, tree]);
+
+  // Auto-expand ancestor folders and scroll selected file into view (e.g. when locating from Blame)
+  useEffect(() => {
+    if (!selectedPath) {
+      return;
+    }
+    const ancestorIds: string[] = [];
+    const findAncestors = (nodes: FileTreeNode[]): boolean => {
+      for (const n of nodes) {
+        if (n.kind === 'file' && n.file?.path === selectedPath) {
+          return true;
+        }
+        if (n.kind === 'folder' && findAncestors(n.children)) {
+          ancestorIds.push(n.id);
+          return true;
+        }
+      }
+      return false;
+    };
+    if (findAncestors(tree) && ancestorIds.length > 0) {
+      setCollapsedIds((prev) => {
+        if (!ancestorIds.some((id) => prev.has(id))) {
+          return prev;
+        }
+        const next = new Set(prev);
+        for (const id of ancestorIds) {
+          next.delete(id);
+        }
+        return next;
+      });
+    }
+    requestAnimationFrame(() => {
+      const selectedEl = rootRef.current?.querySelector('.ig-tree-file-row.selected');
+      selectedEl?.scrollIntoView({ block: 'nearest' });
+    });
+  }, [selectedPath, tree]);
 
   const toggleFolder = (id: string) => {
     setCollapsedIds((prev) => {
@@ -231,7 +268,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
   };
 
   return (
-    <div className={`ig-file-tree${isCommitVariant ? ' ig-file-tree-commit' : ''}`}>
+    <div ref={rootRef} className={`ig-file-tree${isCommitVariant ? ' ig-file-tree-commit' : ''}`}>
       {tree.map((node) => renderNode(node, 0))}
     </div>
   );
