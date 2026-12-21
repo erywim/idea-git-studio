@@ -42,7 +42,7 @@ describe('GitCli TerminalOutputBuffer & ANSI sanitizer', () => {
     assert.equal(
       isRemoteRefMissingError(
         new Error(
-          "error: unable to delete 'fix/base-image-mirror': remote ref does not exist\nerror: failed to push some refs to 'codeup.aliyun.com:mosi/MOSS-Hub/mosshub.git'"
+          "error: unable to delete 'fix/stale-branch': remote ref does not exist\nerror: failed to push some refs to 'git.example.com:acme/checkout-app.git'"
         )
       ),
       true
@@ -54,7 +54,7 @@ describe('GitCli TerminalOutputBuffer & ANSI sanitizer', () => {
       true
     );
     assert.equal(
-      isNetworkError(new Error("ssh: Could not resolve hostname codeup.aliyun.com: nodename nor servname provided")),
+      isNetworkError(new Error("ssh: Could not resolve hostname git.example.com: nodename nor servname provided")),
       true
     );
     assert.equal(isNetworkError(new Error('CONFLICT (content): Merge conflict in a.txt')), false);

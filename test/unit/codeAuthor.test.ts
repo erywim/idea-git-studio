@@ -84,16 +84,16 @@ describe('codeAuthor attribution & fallback symbol extractor', () => {
     const goCode = [
       'package config',
       '',
-      'type Feishu struct {',
+      'type Gateway struct {',
       '  AppID string',
       '}',
       '',
-      '// approvalEnabled comment',
-      'func (f Feishu) approvalEnabled() bool {',
+      '// webhookEnabled comment',
+      'func (g Gateway) webhookEnabled() bool {',
       '  return true',
       '}',
       '',
-      'func (f Feishu) validateApproval() error {',
+      'func (g Gateway) validateWebhook() error {',
       '  return nil',
       '}',
     ].join('\n');
@@ -102,9 +102,9 @@ describe('codeAuthor attribution & fallback symbol extractor', () => {
     assert.deepEqual(
       goSyms.map((s) => [s.name, s.selectionLine]),
       [
-        ['Feishu', 3],
-        ['approvalEnabled', 8],
-        ['validateApproval', 12],
+        ['Gateway', 3],
+        ['webhookEnabled', 8],
+        ['validateWebhook', 12],
       ]
     );
 
@@ -128,13 +128,13 @@ describe('codeAuthor attribution & fallback symbol extractor', () => {
     const ts = Math.floor(new Date(2026, 11, 19, 22, 32, 0).getTime() / 1000);
     assert.equal(formatBlameGutterDate(ts), '2026/12/19');
     assert.equal(formatBlameDateTime(ts), '2026/12/19 22:32');
-    assert.equal(truncateByDisplayWidth('yuhang', 10), 'yuhang');
-    assert.equal(truncateByDisplayWidth('李国鑫', 10), '李国鑫');
+    assert.equal(truncateByDisplayWidth('devbot', 10), 'devbot');
+    assert.equal(truncateByDisplayWidth('林测试', 10), '林测试');
     assert.equal(truncateByDisplayWidth('veryLongAuthorName', 10), 'veryLongAu…');
     assert.equal(truncateByDisplayWidth('一个非常长的中文名字', 10), '一个非常长…');
-    assert.equal(getDisplayWidth('yuhang'), 6);
-    assert.equal(getDisplayWidth('李国鑫'), 6);
-    assert.equal(computeBlameGutterWidthPx(['yuhang', '李国鑫']), 129);
+    assert.equal(getDisplayWidth('devbot'), 6);
+    assert.equal(getDisplayWidth('林测试'), 6);
+    assert.equal(computeBlameGutterWidthPx(['devbot', '林测试']), 129);
     assert.equal(computeBlameGutterWidthPx(['veryLongAuthorName']), 154);
   });
 });

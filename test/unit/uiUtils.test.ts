@@ -351,8 +351,8 @@ describe('logFilter helpers (auto-filter, clear chip, stale branch pruning)', ()
     const active = {
       ...DEFAULT_LOG_FILTER,
       branchPreset: 'custom' as const,
-      branches: ['codex/fix-signed-tool-id-fallback'],
-      users: ['yuhang'],
+      branches: ['feature/retry-policy'],
+      users: ['alice'],
       datePreset: 'custom' as const,
       dateAfter: '2026-12-01',
       dateBefore: '2026-12-20',
@@ -362,7 +362,7 @@ describe('logFilter helpers (auto-filter, clear chip, stale branch pruning)', ()
     const clearedBranch = clearFilterDimension(active, 'branch');
     assert.equal(clearedBranch.branchPreset, 'all');
     assert.deepEqual(clearedBranch.branches, []);
-    assert.deepEqual(clearedBranch.users, ['yuhang']);
+    assert.deepEqual(clearedBranch.users, ['alice']);
     assert.equal(isBranchFilterActive(clearedBranch), false);
     assert.equal(didBranchFilterChange(active, clearedBranch), true);
 
